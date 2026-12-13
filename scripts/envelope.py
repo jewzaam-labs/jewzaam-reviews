@@ -371,7 +371,27 @@ def is_security_finding(finding: dict) -> bool:
 
 
 def assign_bucket(finding: dict, profile: str = "code") -> str:
-    """Map categorical dimensions to a severity bucket.
+    """Map categorical dimensions to a severity bucket, gated on evidence.
+
+    A finding is critical only when its evidence is demonstrated and it is
+    not a documentation finding. Otherwise a would-be critical drops to
+    important (inferred, or documentation) or needs-review (speculative):
+    an unproven critical blocks a PR and starts a fix round for nothing.
+    Security findings are still pinned critical against rescoring
+    failure_mode, but a validator can lower their evidence_quality.
+    """
+    bucket = _raw_bucket(finding, profile)
+    if bucket != "critical":
+        return bucket
+    if finding["evidence_quality"] == "speculative":
+        return "needs-review"
+    if finding["evidence_quality"] != "demonstrated" or finding["runtime_scope"] == "documentation":
+        return "important"
+    return bucket
+
+
+def _raw_bucket(finding: dict, profile: str) -> str:
+    """Map categorical dimensions to a severity bucket before the evidence gate.
 
     Returns one of: critical, important, suggestion, needs-review.
 
@@ -383,8 +403,7 @@ def assign_bucket(finding: dict, profile: str = "code") -> str:
     remap exists only here, so the same finding re-buckets under either
     profile.
     """
-    # Before the speculative check on purpose: even unevidenced security
-    # findings land in critical.
+    # Before the speculative check on purpose; assign_bucket then gates it.
     if is_security_finding(finding):
         return "critical"
 

@@ -469,9 +469,10 @@ class TestAssignBucket:
         )
         assert mod.assign_bucket(f) == "suggestion"
 
-    def test_data_loss_or_security_is_always_critical(self):
+    def test_security_critical_is_gated_on_evidence(self):
         mod = self._module()
-        for evidence_quality in ("demonstrated", "inferred", "speculative"):
+        expected = {"demonstrated": "critical", "inferred": "important", "speculative": "needs-review"}
+        for evidence_quality, bucket in expected.items():
             for trace_origin in ("entry-point", "component", "local"):
                 f = self._finding(
                     runtime_scope="service-internal",
@@ -479,20 +480,22 @@ class TestAssignBucket:
                     evidence_quality=evidence_quality,
                     trace_origin=trace_origin,
                 )
-                assert mod.assign_bucket(f) == "critical", (evidence_quality, trace_origin)
+                assert mod.assign_bucket(f) == bucket, (evidence_quality, trace_origin)
 
-    def test_security_concern_is_always_critical(self):
+    def test_security_concern_demonstrated_is_critical(self):
         mod = self._module()
         f = {
             **self._finding(
                 runtime_scope="ci",
                 failure_mode="unclear",
-                evidence_quality="speculative",
+                evidence_quality="demonstrated",
                 trace_origin="local",
             ),
             "concern_slug": "security",
         }
         assert mod.assign_bucket(f) == "critical"
+        f["evidence_quality"] = "speculative"
+        assert mod.assign_bucket(f) == "needs-review"
 
     def test_important_demonstrated_entry_point_degraded(self):
         mod = self._module()
@@ -589,10 +592,12 @@ class TestAssignBucketDocsProfile:
         assert self._assign(self._finding(), "code") == "suggestion"
         assert self._assign(self._finding(), "docs") == "important"
 
-    def test_doc_that_weakens_security_is_critical(self):
+    def test_documentation_is_never_critical(self):
         f = self._finding(failure_mode="data-loss-or-security")
-        assert self._assign(f, "code") == "critical"
-        assert self._assign(f, "docs") == "critical"
+        assert self._assign(f, "code") == "important"
+        assert self._assign(f, "docs") == "important"
+        crash = self._finding(failure_mode="crash-or-outage")
+        assert self._assign(crash, "docs") == "important"
 
     def test_local_trace_still_caps_at_suggestion(self):
         assert self._assign(self._finding(trace_origin="local"), "docs") == "suggestion"

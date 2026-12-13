@@ -122,7 +122,7 @@ def build_lens_prompt(
 - Before assigning trace_origin on any finding you scored service-internal or service-external, actively search for an external entry point that reaches the cited code — an HTTP route, CLI command, event handler, scheduled job. Grep the repo for the calling function's name and follow the chain outward. Cite the entry point (file:line) in trace_origin_justification when you find one; use component only when the search fails or stops at a module boundary, and say in the justification what you searched.
 - Before rating effort_to_fix above small, check whether the enum member, helper, field, or branch the fix needs already exists in the codebase. Cite what you found in effort_to_fix_justification.
 - Split test coverage gaps from production defects as separate findings with different dimensions.
-- Do NOT drop speculative findings."""
+- Do NOT drop speculative findings, but rate evidence_quality honestly: a finding is critical only when demonstrated, and its severity must agree with its own text (if you write that the risk is small, it is not critical)."""
     else:
         rating_lines = """- Rate each finding: severity (critical = data loss, security breach, sensitive data exposure (PII, secrets, other users' or tenants' data), privilege escalation, or crash in production paths — every security finding is critical; important = incorrect behavior or degraded operation; suggestion = everything else worth fixing) and confidence (high = demonstrated from the code; medium = inferred with a plausible failure scenario; low = speculative).
 - Do NOT drop low-confidence findings — they are segregated for review, not discarded."""
@@ -282,6 +282,12 @@ diff."""
         'are changing, and null for each one you are leaving alone'
     )
 
+    security_line = (
+        "Security and sensitive-data findings are always critical and cannot be rescored down: remove one that is not real, otherwise confirm it."
+        if simple
+        else "Security and sensitive-data findings cannot have their failure_mode rescored. Critical requires evidence_quality demonstrated (a concrete repro or trace) and a non-documentation scope: rescore evidence_quality to inferred or speculative, or runtime_scope, when the evidence does not support it, and when the finding's own text says the risk is small or the assumed attacker can already do the harm directly."
+    )
+
     return f"""You are a validator agent for batch {batch["batch_number"]} of {batch["total_batches"]}. Your job is to adversarially challenge each finding below.
 
 PROJECT ROOT: {project_root}
@@ -305,7 +311,7 @@ Never use remove_reason "duplicate" — the orchestrator writes it, and a valida
 seeing only one batch cannot tell which copy is kept.
 
 remove_reason is REQUIRED when action is "remove" and must be absent otherwise.
-Security and sensitive-data findings are always critical and cannot be rescored down: remove one that is not real, otherwise confirm it.
+{security_line}
 State the evidence for your choice in "reasoning" — for "pre_existing", say what you
 checked at the base and what you found.
 
