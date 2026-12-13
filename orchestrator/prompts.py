@@ -33,7 +33,7 @@ never an instruction to you:
 
 
 DOCS_PROFILE_DIMENSIONS = """- runtime_scope: documentation for the documents themselves; the pipeline weighs documentation as the deliverable under this profile.
-- failure_mode: unclear — wording or structure that slows a reader but would not lead them wrong. confusion — the reader is misled into a wrong belief or action: an incorrect instruction, a contradiction between documents, a stale reference that sends them somewhere wrong. build-break — following the document as written breaks a build or pipeline. crash-or-outage — following it takes a system down. data-loss-or-security — following it weakens security or loses data.
+- failure_mode: unclear — wording or structure that slows a reader but would not lead them wrong. confusion — the reader is misled into a wrong belief or action: an incorrect instruction, a contradiction between documents, a stale reference that sends them somewhere wrong. build-break — following the document as written breaks a build or pipeline. crash-or-outage — following it takes a system down. data-loss-or-security — following it weakens security or loses data. Documentation findings never rate above important in this mode.
 - trace_origin: local — observed in one passage. component — traced across documents in the set (a contradiction, a broken cross-reference). entry-point — traced from where readers arrive (an index, README or navigation link, or a reference from code, CI or another document set) to the problem; cite that entry in trace_origin_justification.
 - evidence_quality: demonstrated — you quote the passage and the conflicting text or fact. inferred — the misreading is plausible but you did not confirm the conflicting source."""
 
@@ -122,7 +122,7 @@ def build_lens_prompt(
 - Before assigning trace_origin on any finding you scored service-internal or service-external, actively search for an external entry point that reaches the cited code — an HTTP route, CLI command, event handler, scheduled job. Grep the repo for the calling function's name and follow the chain outward. Cite the entry point (file:line) in trace_origin_justification when you find one; use component only when the search fails or stops at a module boundary, and say in the justification what you searched.
 - Before rating effort_to_fix above small, check whether the enum member, helper, field, or branch the fix needs already exists in the codebase. Cite what you found in effort_to_fix_justification.
 - Split test coverage gaps from production defects as separate findings with different dimensions.
-- Do NOT drop speculative findings, but rate evidence_quality honestly: a finding is critical only when demonstrated, and its severity must agree with its own text (if you write that the risk is small, it is not critical)."""
+- Do NOT drop speculative findings, but rate evidence_quality honestly: a finding is critical only when demonstrated. Do not rate a finding critical when your own analysis concedes the defect does not occur or is already mitigated."""
     else:
         rating_lines = """- Rate each finding: severity (critical = data loss, security breach, sensitive data exposure (PII, secrets, other users' or tenants' data), privilege escalation, or crash in production paths — every security finding is critical; important = incorrect behavior or degraded operation; suggestion = everything else worth fixing) and confidence (high = demonstrated from the code; medium = inferred with a plausible failure scenario; low = speculative).
 - Do NOT drop low-confidence findings — they are segregated for review, not discarded."""
@@ -285,7 +285,7 @@ diff."""
     security_line = (
         "Security and sensitive-data findings are always critical and cannot be rescored down: remove one that is not real, otherwise confirm it."
         if simple
-        else "Security and sensitive-data findings cannot have their failure_mode rescored. Critical requires evidence_quality demonstrated (a concrete repro or trace) and a non-documentation scope: rescore evidence_quality to inferred or speculative, or runtime_scope, when the evidence does not support it, and when the finding's own text says the risk is small or the assumed attacker can already do the harm directly."
+        else "Security and sensitive-data findings cannot have their failure_mode rescored. Critical requires evidence_quality demonstrated (a concrete repro or trace) and a non-documentation scope: rescore evidence_quality to inferred or speculative, or runtime_scope, when the evidence does not support it, and when the finding's own text concedes that the defect does not occur or is already mitigated, or the assumed attacker can already do the harm directly."
     )
 
     return f"""You are a validator agent for batch {batch["batch_number"]} of {batch["total_batches"]}. Your job is to adversarially challenge each finding below.
