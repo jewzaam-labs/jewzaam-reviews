@@ -402,6 +402,22 @@ class TestUnitFanOut:
         assert any(s["step"] == "plan" and s["status"] == "ok" for s in report["steps"])
 
 
+class TestUnitPlanFailure:
+    def test_git_failure_is_degraded_not_skipped(self, git_repo, monkeypatch):
+        def broken(*args, **kwargs):
+            raise subprocess.CalledProcessError(128, ["git", "diff"])
+
+        monkeypatch.setattr(pipeline.units, "plan", broken)
+        calls = []
+        monkeypatch.setattr(backend, "run_agent", _fake_run_agent_factory(calls))
+        assert pipeline.run_review(_options(git_repo)) == 0
+        report = json.loads((git_repo / ".tmp-review" / "run-report.json").read_text())
+        plan_steps = [s for s in report["steps"] if s["step"] == "plan"]
+        assert plan_steps and plan_steps[0]["status"] == "degraded"
+        findings = json.loads((git_repo / "Findings-review.json").read_text())
+        assert any(i.get("source_component") == "plan" for i in findings["issues"])
+
+
 class TestDenialAggregation:
     def test_denials_by_tool_in_costs(self, git_repo):
         state = pipeline.RunState(options=_options(git_repo), scope=None)
