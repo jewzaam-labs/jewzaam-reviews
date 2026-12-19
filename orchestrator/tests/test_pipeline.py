@@ -395,8 +395,8 @@ class TestUnitFanOut:
             for c in calls
             if "agent_id to" in c["prompt"]
         )
-        # app.py + feature.py pack into one unit; big.txt (no functions) is its own.
-        assert len(labels) == 4  # implementation + security, 2 units each, despite max_agents=1
+        # app.py | big.txt (over the limit, no functions) | feature.py, in path order.
+        assert len(labels) == 6  # implementation + security, 3 units each, despite max_agents=1
         assert all("/u00" in label for label in labels)
         report = json.loads((git_repo / ".tmp-review" / "run-report.json").read_text())
         assert any(s["step"] == "plan" and s["status"] == "ok" for s in report["steps"])
