@@ -151,3 +151,11 @@ def test_function_unit_ranges_never_cover_an_oversized_function(tmp_path):
     repo = _repo(tmp_path, {"mix.py": text})
     plan = units.plan(str(repo))
     assert _paths(plan.function_units) == [["mix.py:1-100"], ["mix.py:101-1300"], ["mix.py:1301-1400"]]
+
+
+def test_unparsable_python_stays_a_whole_file_unit(monkeypatch):
+    def deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(units.ast, "parse", deep)
+    assert units._segments("x.py", "def a():\n    pass\n", 1000) is None
