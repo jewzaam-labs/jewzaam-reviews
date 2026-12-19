@@ -130,7 +130,7 @@ def _py_starts(text: str, span_limit: int) -> list[int] | None:
     """Start lines of top-level statements; a class over the limit adds its members."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # pathological file: keep it whole
         return None
 
     def start(node) -> int:
