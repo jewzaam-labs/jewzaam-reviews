@@ -223,7 +223,12 @@ def main(argv: list[str] | None = None) -> int:
         return parsed
 
     defaults = pipeline.Options(project_root=".")
-    parser.add_argument("--max-agents", type=_positive_int, default=defaults.max_agents)
+    parser.add_argument(
+        "--max-agents", type=_positive_int, default=defaults.max_agents,
+        help="cap on lenses x dimensions for scopes that fit one agent per lens; "
+        "a scope split into units (over orchestrator.units.UNIT_LINES lines) "
+        "runs every unit regardless",
+    )
     parser.add_argument("--parallel", type=_positive_int, default=defaults.parallel)
     parser.add_argument(
         "--timeout", type=_positive_int, default=defaults.timeout_s,

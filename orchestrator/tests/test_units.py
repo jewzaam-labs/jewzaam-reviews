@@ -141,6 +141,13 @@ def test_unit_prompt_assigns_instead_of_confining(git_repo):
     assert "confine your review" in whole
 
 
-def test_a_large_file_does_not_split_the_small_files_around_it():
+def test_an_oversized_item_closes_the_group_before_it():
     groups = units._pack([("a", 10), ("big", 5000), ("c", 10)], 1000)
-    assert groups == [["big"], ["a", "c"]]
+    assert groups == [["a"], ["big"], ["c"]]
+
+
+def test_function_unit_ranges_never_cover_an_oversized_function(tmp_path):
+    text = _py_funcs(["a"], 100) + _py_funcs(["huge"], 1200) + _py_funcs(["c"], 100)
+    repo = _repo(tmp_path, {"mix.py": text})
+    plan = units.plan(str(repo))
+    assert _paths(plan.function_units) == [["mix.py:1-100"], ["mix.py:101-1300"], ["mix.py:1301-1400"]]

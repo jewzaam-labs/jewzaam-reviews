@@ -1774,6 +1774,12 @@ def _run_stages(state: RunState) -> int:
         state.record_step("plan", "skipped", f"scope fits one agent per lens (<= {units.UNIT_LINES} lines)")
     # A unit plan runs every unit regardless of --max-agents: completeness in one
     # round over cost. The cap still bounds the whole-scope fan-out below.
+    if unit_plan:
+        print(
+            f"--max-agents={options.max_agents} does not bound unit agents: "
+            f"{len(unit_plan.function_units)} unit(s) per lens will run",
+            file=sys.stderr,
+        )
     if not unit_plan and len(selected) > options.max_agents:
         dropped = [lens.slug for lens in selected[options.max_agents :]]
         selected = selected[: options.max_agents]

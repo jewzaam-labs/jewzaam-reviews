@@ -238,7 +238,10 @@ def _pack(items: list[tuple[str, int]], limit: int) -> list[list[str]]:
     current: list[str] = []
     total = 0
     for label, size in items:
-        if size > limit:  # alone, without closing the group of small items around it
+        if size > limit:  # alone; flush first so groups stay in order and contiguous
+            if current:
+                groups.append(current)
+                current, total = [], 0
             groups.append([label])
             continue
         if current and total + size > limit:
