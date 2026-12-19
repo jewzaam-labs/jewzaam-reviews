@@ -54,6 +54,26 @@ criteria, the PR or issue description, or a short explanation of what the
 change is meant to do. The skill passes that intent to the agents. If none is
 available, the run records that fact in `Findings-intent[-<scope>].md`.
 
+## Large reviews
+
+When the scope is over 1000 lines (changed lines for a PR, file lines for a
+whole repository), the review is split into units, so that one run finds
+what one agent per lens would leave for later rounds:
+
+- 1000 lines or fewer: every lens reviews the whole scope, as before.
+- Over 1000: every file is a unit, and neighbouring small files are packed
+  together up to 1000 lines.
+- A file over 1000 lines is cut into function units: Python with `ast`,
+  JavaScript and TypeScript by top-level declarations (and class members when
+  a class is over the limit). One function over the limit stays one unit.
+  Other languages stay whole-file units. In a PR, functions with no changed
+  line are not units.
+
+Architecture and compatibility still review the whole scope, and
+documentation stops at file units. Every unit runs, whatever `--max-agents`
+says, so a large review starts many more agents than before; raise
+`--parallel` to shorten it. The run report's `plan` row shows the split.
+
 ## Results
 
 The review writes these files in the repository root:

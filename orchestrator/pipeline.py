@@ -25,7 +25,7 @@ if str(PLUGIN_ROOT) not in sys.path:
 
 import jsonschema  # noqa: E402
 
-from orchestrator import backend, lenses, prompts, scope as scope_mod  # noqa: E402
+from orchestrator import backend, lenses, prompts, scope as scope_mod, units  # noqa: E402
 from scripts.envelope import assign_bucket, load_stage_dir, primary_location, review_file_basename, SEVERITY_BUCKETS  # noqa: E402
 
 REVIEW_SCRIPTS = PLUGIN_ROOT / "skills" / "review" / "scripts"
@@ -671,8 +671,11 @@ def _fan_out(state, items, run_one, on_success) -> list[str]:
     return failed
 
 
-def _dispatch_review_agents(state, selected, dimensions) -> None:
-    """One lens agent per lens x dimension, in parallel.
+def _dispatch_review_agents(state, selected, dimensions, unit_plan=None) -> None:
+    """One lens agent per lens x dimension (or lens x unit), in parallel.
+
+    With a unit plan, each lens runs over the units units.UnitPlan assigns it;
+    architecture and compatibility keep the whole-scope dimensions.
 
     Successful lens outputs land in 00-raw/<concern_slug>-<dimension_slug>.json.
     """
@@ -737,8 +740,10 @@ def _dispatch_review_agents(state, selected, dimensions) -> None:
 
     jobs = [
         {"lens": lens, "dim": dim, "label": f"{lens.slug}/{dim['slug']}"}
-        for dim in dimensions
         for lens in selected
+        for dim in (
+            unit_plan.dimensions_for(lens.slug, dimensions) if unit_plan else dimensions
+        )
     ]
     failed = _fan_out(
         state,
@@ -1756,7 +1761,20 @@ def _run_stages(state: RunState) -> int:
             f"selector produced no usable selection; fell back to all "
             f"{len(selected)} lens(es)",
         )
-    if len(selected) > options.max_agents:
+    unit_plan = units.plan(options.project_root, review_scope.merge_base)
+    if unit_plan:
+        state.record_step(
+            "plan",
+            "ok",
+            f"{unit_plan.total_lines} lines in scope > {units.UNIT_LINES}: "
+            f"{len(unit_plan.function_units)} function/file unit(s), "
+            f"{len(unit_plan.file_units)} file unit(s)",
+        )
+    else:
+        state.record_step("plan", "skipped", f"scope fits one agent per lens (<= {units.UNIT_LINES} lines)")
+    # A unit plan runs every unit regardless of --max-agents: completeness in one
+    # round over cost. The cap still bounds the whole-scope fan-out below.
+    if not unit_plan and len(selected) > options.max_agents:
         dropped = [lens.slug for lens in selected[options.max_agents :]]
         selected = selected[: options.max_agents]
         print(
@@ -1776,7 +1794,7 @@ def _run_stages(state: RunState) -> int:
         if rationale:
             print(f"  {lens.slug}: {rationale}", file=sys.stderr)
 
-    _dispatch_review_agents(state, selected, dimensions)
+    _dispatch_review_agents(state, selected, dimensions, unit_plan)
     _revalidate_raw(state)
 
     if not any((state.tmp_dir / "00-raw").glob("*.json")):

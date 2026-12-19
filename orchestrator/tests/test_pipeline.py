@@ -3,6 +3,7 @@
 
 import dataclasses
 import json
+import subprocess
 import re
 import sys
 from pathlib import Path
@@ -106,7 +107,7 @@ def _fake_run_agent_factory(calls, selector_response="default", fail_labels=(), 
                 cost_usd=0.005,
             )
 
-        match = re.search(r'agent_id to "([a-z]+)/([a-z-]+)"', prompt)
+        match = re.search(r'agent_id to "([a-z]+)/([a-z0-9-]+)"', prompt)
         slug = match.group(1) if match else "implementation"
         dim_slug = match.group(2) if match else "full-scope"
         if slug in fail_labels:
@@ -378,6 +379,27 @@ class TestMultiDimensionFanOut:
         findings = json.loads((git_repo / "Findings-review.json").read_text())
         dims = {d["dimension_slug"] for d in findings["decomposition"]}
         assert dims == {"core", "docs"}
+
+
+class TestUnitFanOut:
+    def test_large_scope_runs_one_agent_per_lens_per_unit(self, git_repo, monkeypatch):
+        (git_repo / "big.txt").write_text("x\n" * 1500)
+        subprocess.run(["git", "add", "big.txt"], cwd=git_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "big"], cwd=git_repo, check=True, capture_output=True)
+        calls = []
+        monkeypatch.setattr(backend, "run_agent", _fake_run_agent_factory(calls))
+        rc = pipeline.run_review(_options(git_repo, max_agents=1))
+        assert rc == 0
+        labels = sorted(
+            re.search(r'agent_id to "([a-z0-9/-]+)"', c["prompt"]).group(1)
+            for c in calls
+            if "agent_id to" in c["prompt"]
+        )
+        # app.py + feature.py pack into one unit; big.txt (no functions) is its own.
+        assert len(labels) == 4  # implementation + security, 2 units each, despite max_agents=1
+        assert all("/u00" in label for label in labels)
+        report = json.loads((git_repo / ".tmp-review" / "run-report.json").read_text())
+        assert any(s["step"] == "plan" and s["status"] == "ok" for s in report["steps"])
 
 
 class TestDenialAggregation:

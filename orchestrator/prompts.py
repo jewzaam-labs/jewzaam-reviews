@@ -109,6 +109,22 @@ SELECTION RULES:
 Do not report findings. Do not modify anything. Read-only analysis only."""
 
 
+def _scope_block(dimension: dict) -> str:
+    """Where the lens agent looks: a whole-scope dimension, or an assigned unit."""
+    scope_json = json.dumps(dimension.get("scope", {}))
+    if not dimension.get("unit"):
+        return f"""DIMENSION SCOPE (confine your review to this):
+{scope_json}
+
+If you notice issues clearly outside this scope, list them under cross_cutting_observations but do not investigate deeply; send an empty list when there are none.
+"""
+    return f"""ASSIGNMENT (this is one unit of a review split across many agents):
+{scope_json}
+
+Each entry in `paths` is a repo-relative file, or `path:START-END` meaning the functions and classes in those lines. Read every line of the assignment, function by function, and report every defect in it; there is no limit on the number of findings. Read any other file you need to judge it: callers, callees, types, configuration, and the tests that exercise it. A defect you find outside the assignment is still a finding; report it. Use cross_cutting_observations for system-wide concerns, or send an empty list.
+"""
+
+
 def build_lens_prompt(
     lens: Lens, dimension: dict, scope: ReviewScope, scoring: str = "categorical"
 ) -> str:
@@ -142,11 +158,7 @@ def build_lens_prompt(
 LENS SCOPE:
 {lens.scope_text}
 
-DIMENSION SCOPE (confine your review to this):
-{json.dumps(dimension.get("scope", {}))}
-{shared_infra}
-If you notice issues clearly outside this scope, list them under cross_cutting_observations but do not investigate deeply; send an empty list when there are none.
-
+{_scope_block(dimension)}{shared_infra}
 Every field in the output schema is required, including the ones that do not apply to a given finding. Echo `dimension_scope` back exactly as given above, and send `null` for any optional value you are not setting (a location's `role`, an unset scope field) rather than leaving the key out.
 
 PROJECT CONTEXT:
