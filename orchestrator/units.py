@@ -40,6 +40,7 @@ _SKIP_NAMES = frozenset({
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
     "uv.lock", "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock",
 })
+PLAN_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -289,11 +290,12 @@ def _file_pieces(root: str, merge_base: str, path: str, limit: int) -> list[tupl
 
 
 def plan(project_root: str, merge_base: str = "", limit: int = UNIT_LINES) -> UnitPlan | None:
-    """Units for this scope, or None when the scope fits one agent (rule 1)."""
-    try:
-        sizes = _pr_sizes(project_root, merge_base) if merge_base else _repo_sizes(project_root)
-    except (subprocess.SubprocessError, OSError, ValueError):
-        return None
+    """Units for this scope, or None when the scope fits one agent (rule 1).
+
+    Raises PLAN_ERRORS when git cannot size the scope; the caller reports it,
+    since "could not measure" is not "small".
+    """
+    sizes = _pr_sizes(project_root, merge_base) if merge_base else _repo_sizes(project_root)
     total = sum(sizes.values())
     if total <= limit:
         return None

@@ -1761,8 +1761,24 @@ def _run_stages(state: RunState) -> int:
             f"selector produced no usable selection; fell back to all "
             f"{len(selected)} lens(es)",
         )
-    unit_plan = units.plan(options.project_root, review_scope.merge_base)
-    if unit_plan:
+    try:
+        unit_plan = units.plan(options.project_root, review_scope.merge_base)
+        plan_error = None
+    except units.PLAN_ERRORS as exc:
+        unit_plan, plan_error = None, f"{type(exc).__name__}: {exc}"[:300]
+    if plan_error:
+        state.record_step(
+            "plan", "degraded", f"could not size the scope, reviewing it whole: {plan_error}"
+        )
+        state.issues.append(
+            {
+                "severity": "warning",
+                "kind": "tool_unavailable",
+                "message": f"unit planner could not size the scope; no units: {plan_error}",
+                "source_component": "plan",
+            }
+        )
+    elif unit_plan:
         state.record_step(
             "plan",
             "ok",
