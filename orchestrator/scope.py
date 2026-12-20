@@ -119,34 +119,44 @@ def resolve_base_branch(
             f"PR #{pr_number} target branch unknown: pass --base <branch> "
             "(gh pr view could not say).\n" + "\n".join(hints)
         )
-    return _resolve_base_ref(project_root, name), source
+    return _resolve_base_ref(project_root, name, remote_qualified=bool(explicit)), source
 
 
-def _is_commit(project_root: str, ref: str) -> bool:
+def _commit(project_root: str, ref: str) -> str:
+    """The commit a full refname points at, or "" when it does not exist."""
     try:
-        _git(project_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        return _git(project_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
     except (subprocess.CalledProcessError, OSError):
-        return False
-    return True
+        return ""
 
 
-def _resolve_base_ref(project_root: str, name: str) -> str:
+def _resolve_base_ref(project_root: str, name: str, remote_qualified: bool) -> str:
     """The ref the PR's base resolves to here, or ScopeError.
 
-    A bare branch name (what gh reports) is looked up on origin first, so a
-    stale local branch of the same name does not win; a remote-qualified name
-    (``--base up/main``) is used as given.
+    Branch names can contain slashes, so ``up/main`` may be branch ``main`` on
+    remote ``up`` or branch ``up/main`` on origin. Every reading is checked as
+    a full refname: ``refs/remotes/<name>`` (only when ``remote_qualified``,
+    i.e. --base, never gh's bare branch name), ``refs/remotes/origin/<name>``,
+    then ``refs/heads/<name>``. Readings that exist but point at different
+    commits are ambiguous and stop the review rather than guess.
     """
-    remotes = set(_git(project_root, "remote").split())
-    qualified = name.split("/", 1)[0] in remotes
-    candidates = [name] if qualified else [f"origin/{name}", name]
-    for ref in candidates:
-        if _is_commit(project_root, ref):
-            return ref
-    raise ScopeError(
-        f"PR base {name!r} not found locally (tried {', '.join(candidates)}): "
-        "fetch it, or pass --base <remote>/<branch>."
-    )
+    candidates = [f"refs/remotes/{name}"] if remote_qualified else []
+    candidates += [f"refs/remotes/origin/{name}", f"refs/heads/{name}"]
+    found = [(ref, sha) for ref in candidates if (sha := _commit(project_root, ref))]
+    if not found:
+        raise ScopeError(
+            f"PR base {name!r} not found locally (tried {', '.join(candidates)}): "
+            "fetch it, or pass --base <remote>/<branch>."
+        )
+    if len({sha for _, sha in found}) > 1:
+        raise ScopeError(
+            f"PR base {name!r} is ambiguous: {', '.join(ref for ref, _ in found)} "
+            "point at different commits; pass the full ref as --base."
+        )
+    ref, sha = found[0]
+    short = ref.removeprefix("refs/remotes/").removeprefix("refs/heads/")
+    # Keep the short name for display unless git would resolve it elsewhere.
+    return short if _commit(project_root, short) == sha else ref
 
 
 def _base_from_gh(project_root: str, pr_number: int) -> str:

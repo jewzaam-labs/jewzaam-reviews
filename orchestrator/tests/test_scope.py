@@ -106,6 +106,27 @@ class TestBaseBranch:
         assert len(s.merge_base) == 40
         assert "devel_only.py" not in s.pr_scope_text
 
+    def test_base_branch_with_slash_on_origin(self, devel_repo):
+        _git(devel_repo, "update-ref", "refs/remotes/origin/release/2.0", "refs/remotes/origin/devel")
+        s = scope.compute_scope(str(devel_repo), 9, "", base="release/2.0")
+        assert s.base_branch == "origin/release/2.0"
+        assert "devel_only.py" not in s.pr_scope_text
+
+    def test_gh_slash_branch_named_like_a_remote_is_not_split(self, devel_repo, monkeypatch):
+        # gh reports bare names; "up/release" is a branch on origin, not remote "up".
+        _git(devel_repo, "remote", "add", "up", "https://example.invalid/up.git")
+        _git(devel_repo, "update-ref", "refs/remotes/origin/up/release", "refs/remotes/origin/devel")
+        monkeypatch.setattr(scope, "_base_from_gh", lambda root, pr: "up/release")
+        s = scope.compute_scope(str(devel_repo), 9, "")
+        assert s.base_branch == "origin/up/release"
+
+    def test_ambiguous_slash_base_refuses(self, devel_repo):
+        _git(devel_repo, "remote", "add", "up", "https://example.invalid/up.git")
+        _git(devel_repo, "update-ref", "refs/remotes/up/main", "refs/remotes/origin/devel")
+        _git(devel_repo, "update-ref", "refs/remotes/origin/up/main", "refs/remotes/origin/main")
+        with pytest.raises(scope.ScopeError, match="ambiguous"):
+            scope.compute_scope(str(devel_repo), 9, "", base="up/main")
+
     def test_bare_base_prefers_origin_over_local_branch(self, devel_repo):
         s = scope.compute_scope(str(devel_repo), 9, "", base="main")
         assert s.base_branch == "origin/main"
