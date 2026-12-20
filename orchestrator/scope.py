@@ -100,8 +100,9 @@ def resolve_base_branch(
     commit that branch carries as the PR's own, and a whole review run
     against that diff is paid for before anyone notices. The error carries
     `base-hint:` lines naming candidates for the caller to offer.
-    A base that is found but has no local ref is NOT replaced by the default
-    branch — compute_pr_scope then warns naming the missing ref.
+    The name is resolved to a local ref by _resolve_base_ref; one that
+    resolves to nothing is a ScopeError too, never replaced by the default
+    branch.
     """
     if explicit:
         name, source = explicit, "--base"
@@ -118,7 +119,34 @@ def resolve_base_branch(
             f"PR #{pr_number} target branch unknown: pass --base <branch> "
             "(gh pr view could not say).\n" + "\n".join(hints)
         )
-    return (name if name.startswith("origin/") else f"origin/{name}"), source
+    return _resolve_base_ref(project_root, name), source
+
+
+def _is_commit(project_root: str, ref: str) -> bool:
+    try:
+        _git(project_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    return True
+
+
+def _resolve_base_ref(project_root: str, name: str) -> str:
+    """The ref the PR's base resolves to here, or ScopeError.
+
+    A bare branch name (what gh reports) is looked up on origin first, so a
+    stale local branch of the same name does not win; a remote-qualified name
+    (``--base up/main``) is used as given.
+    """
+    remotes = set(_git(project_root, "remote").split())
+    qualified = name.split("/", 1)[0] in remotes
+    candidates = [name] if qualified else [f"origin/{name}", name]
+    for ref in candidates:
+        if _is_commit(project_root, ref):
+            return ref
+    raise ScopeError(
+        f"PR base {name!r} not found locally (tried {', '.join(candidates)}): "
+        "fetch it, or pass --base <remote>/<branch>."
+    )
 
 
 def _base_from_gh(project_root: str, pr_number: int) -> str:
@@ -175,30 +203,28 @@ def compute_pr_scope(
 ) -> tuple[str, str]:
     """Return (PR scope text block, merge base hash).
 
-    Warnings are non-fatal: the block carries the warning and merge base
-    stays empty (the diff-scope filter then no-ops).
+    No merge base, no diff, or an empty diff is a ScopeError: a PR review
+    without its diff would review the whole repository instead.
     """
     header = f"## PR Scope: #{pr_number}\n"
     try:
         base = _git(project_root, "merge-base", "HEAD", base_branch)
     except subprocess.CalledProcessError:
-        return (
-            header
-            + f"\nWARNING: Could not determine merge base against {base_branch}.",
-            "",
-        )
+        raise ScopeError(
+            f"PR #{pr_number}: no merge base between HEAD and {base_branch}; "
+            "refusing to review without the PR's diff."
+        ) from None
     try:
         diff_stat = _git(project_root, "diff", "--stat", f"{base}..HEAD")
     except subprocess.CalledProcessError:
-        return (
-            header + "\nWARNING: Could not compute diff stats against the merge base.",
-            "",
-        )
+        raise ScopeError(
+            f"PR #{pr_number}: could not diff {base[:12]}..HEAD; "
+            "refusing to review without the PR's diff."
+        ) from None
     if not diff_stat:
-        return (
-            header
-            + "\nWARNING: No changed files detected between merge base and HEAD.",
-            "",
+        raise ScopeError(
+            f"PR #{pr_number}: no changed files between {base_branch} and HEAD; "
+            "nothing to review."
         )
     text = f"""{header}
 Merge base: {base[:12]} (against {base_branch})

@@ -44,16 +44,14 @@ class TestPrScope:
         assert "The output filename slug is: pr-42" in text
         assert len(base) == 40
 
-    def test_no_changes_warns(self, git_repo):
+    def test_no_changes_refuses(self, git_repo):
         _git(git_repo, "checkout", "main")
-        text, base = scope.compute_pr_scope(str(git_repo), 7, "origin/main")
-        assert "WARNING: No changed files" in text
-        assert base == ""
+        with pytest.raises(scope.ScopeError, match="no changed files"):
+            scope.compute_pr_scope(str(git_repo), 7, "origin/main")
 
-    def test_bad_branch_warns(self, git_repo):
-        text, base = scope.compute_pr_scope(str(git_repo), 7, "origin/nope")
-        assert "WARNING: Could not determine merge base" in text
-        assert base == ""
+    def test_bad_branch_refuses(self, git_repo):
+        with pytest.raises(scope.ScopeError, match="no merge base"):
+            scope.compute_pr_scope(str(git_repo), 7, "origin/nope")
 
 
 class TestBaseBranch:
@@ -95,11 +93,22 @@ class TestBaseBranch:
         assert "base-hint: closer: origin/devel: 1 commit(s) ahead" in str(exc.value)
         assert "base-hint: default: origin/main" in str(exc.value)
 
-    def test_missing_base_ref_warns_not_main(self, devel_repo):
-        s = scope.compute_scope(str(devel_repo), 9, "", base="gone")
-        assert s.base_branch == "origin/gone"
-        assert "WARNING: Could not determine merge base against origin/gone" in s.pr_scope_text
-        assert s.merge_base == ""
+    def test_missing_base_ref_refuses_not_main(self, devel_repo):
+        with pytest.raises(scope.ScopeError, match="'gone' not found"):
+            scope.compute_scope(str(devel_repo), 9, "", base="gone")
+
+    def test_remote_qualified_base_is_used_as_given(self, devel_repo):
+        # setup-k3s#166: --base up/main became origin/up/main and found no merge base.
+        _git(devel_repo, "remote", "add", "up", "https://example.invalid/up.git")
+        _git(devel_repo, "update-ref", "refs/remotes/up/main", "refs/remotes/origin/devel")
+        s = scope.compute_scope(str(devel_repo), 9, "", base="up/main")
+        assert s.base_branch == "up/main"
+        assert len(s.merge_base) == 40
+        assert "devel_only.py" not in s.pr_scope_text
+
+    def test_bare_base_prefers_origin_over_local_branch(self, devel_repo):
+        s = scope.compute_scope(str(devel_repo), 9, "", base="main")
+        assert s.base_branch == "origin/main"
 
     def test_closer_branch_found(self, devel_repo):
         assert scope.closer_branches(str(devel_repo), "origin/main") == [("origin/devel", 1)]
@@ -236,7 +245,7 @@ class TestRemoteOwner:
 
 
 class TestDiffStatFailure:
-    def test_diff_stat_error_degrades_to_warning(self, git_repo, monkeypatch):
+    def test_diff_stat_error_refuses(self, git_repo, monkeypatch):
         real_git = scope._git
 
         def failing_git(root, *args):
@@ -245,9 +254,8 @@ class TestDiffStatFailure:
             return real_git(root, *args)
 
         monkeypatch.setattr(scope, "_git", failing_git)
-        text, base = scope.compute_pr_scope(str(git_repo), 5, "origin/main")
-        assert "WARNING: Could not compute diff stats" in text
-        assert base == ""
+        with pytest.raises(scope.ScopeError, match="could not diff"):
+            scope.compute_pr_scope(str(git_repo), 5, "origin/main")
 
 
 class TestProbeBranches:

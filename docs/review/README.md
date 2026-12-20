@@ -16,6 +16,10 @@ merges into: `--base <branch>` when given, else `gh pr view`. When neither
 names it, the review refuses rather than guess; the skill asks which base to
 use, offering remote branches HEAD sits closer to than the default (a PR cut
 from a feature branch) plus the default branch.
+A bare branch name is looked up on `origin`; a remote-qualified one
+(`--base upstream/main`) is used as given. When the base is not found
+locally, has no merge base with HEAD, or the diff is empty, the review stops
+instead of reviewing the whole repository.
 Free-form guidance gives the review an additional focus. It does not restrict
 findings to particular files.
 
