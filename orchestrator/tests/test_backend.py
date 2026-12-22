@@ -159,6 +159,8 @@ class TestArgvConstruction:
         monkeypatch.setenv("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
         monkeypatch.setenv("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "1")
         monkeypatch.setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "850000")
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-placeholder")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/cfg/.claude")
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
         monkeypatch.setenv("HOME", "/home/x")
         _patch_run(monkeypatch, _FakeProc(json.dumps(_cli_result())), capture)
@@ -179,6 +181,9 @@ class TestArgvConstruction:
         # CLI config inherited
         assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "850000"
         assert env["CLAUDE_CODE_USE_VERTEX"] == "1"
+        # Auth and config dir inherited: without them a child is "Not logged in"
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-placeholder"
+        assert env["CLAUDE_CONFIG_DIR"] == "/cfg/.claude"
         assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://collector:4318"
         assert env["HOME"] == "/home/x"
 

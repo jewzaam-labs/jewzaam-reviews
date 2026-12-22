@@ -164,6 +164,11 @@ _ENV_INHERIT = {
     # Travels with ANTHROPIC_BASE_URL, which passes the scrub unprefixed.
     "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    # Authentication and where the CLI keeps its state. A child that does not
+    # get them is "Not logged in" (subscription token) or reads another config
+    # dir than its parent. The parent's credentials are the child's: same trust.
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CONFIG_DIR",
     # Codex: shim binary and patch line endings. Auth and config reach the
     # child through the temp CODEX_HOME instead of env.
     "CODEX_CMD",
