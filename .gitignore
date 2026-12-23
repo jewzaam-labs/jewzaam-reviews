@@ -31,3 +31,6 @@ venv/
 
 # Commit skill log dir
 .tmp-commit-skill/
+
+# Local act configuration
+.actrc
