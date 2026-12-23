@@ -4,3 +4,5 @@
 # and every other line. Windows checkouts with core.autocrlf=true would
 # otherwise rewrite these with CRLF on clone.
 *.sh text eol=lf
+Makefile text eol=lf
+*.mk text eol=lf
