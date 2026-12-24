@@ -250,6 +250,25 @@ class TestMain:
         assert pr.main(["--pr", self.URL, "--on-behalf-of", "Owner"]) == 0
         assert "already posted" in capsys.readouterr().out
 
+    def test_post_without_user_endpoint_needs_on_behalf_of(self, env, capsys, monkeypatch):
+        calls, state = env
+        inner = pr.gh
+
+        def no_user(args, input_text=None):  # an installation token: GET /user is refused
+            if args[-1] == "user":
+                raise RuntimeError("gh api user failed: HTTP 403")
+            return inner(args, input_text)
+
+        monkeypatch.setattr(pr, "gh", no_user)
+        state["reviews"] = [{"body": "(run r9)", "user": {"login": "app[bot]"}}]
+        assert pr.main(["--pr", self.URL, "--on-behalf-of", "app[bot]"]) == 0
+        assert "already posted" in capsys.readouterr().out
+        state["reviews"] = []
+        assert pr.main(["--pr", self.URL, "--on-behalf-of", "app[bot]", "--automated", "--submit"]) == 0
+        assert any("-X" in c[0] for c in calls)
+        with pytest.raises(RuntimeError):  # without --on-behalf-of the user is still required
+            pr.main(["--pr", self.URL])
+
     def test_automated_names_gh_user_or_on_behalf_of(self, env, capsys):
         assert pr.main(["--pr", self.URL, "--dry-run", "--automated"]) == 0
         body = json.loads(capsys.readouterr().out)["body"]
