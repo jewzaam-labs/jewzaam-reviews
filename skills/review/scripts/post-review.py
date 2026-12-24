@@ -253,7 +253,12 @@ def main(argv=None):
         return 0
     run = doc.get("run_id")
     # a run is posted once: look for its visible run tag in reviews by this poster (or the person it posts for) only
-    trusted = {json.loads(gh(["api", "user"]))["login"].lower()} | ({a.on_behalf_of.lower()} if a.on_behalf_of else set())
+    trusted = {a.on_behalf_of.lower()} if a.on_behalf_of else set()
+    try:
+        trusted.add(json.loads(gh(["api", "user"]))["login"].lower())
+    except (RuntimeError, KeyError, ValueError):
+        if not a.on_behalf_of:  # an installation token (GitHub App) cannot read /user: --on-behalf-of names the poster then
+            raise
     if run and any(str((r.get("user") or {}).get("login") or "").lower() in trusted and run_tag(run, ids) in str(r.get("body") or "")
                    for r in _pages(gh(["api", "--paginate", f"{base}/reviews"]))):
         print(f"Run {run} is already posted on this PR; nothing posted.")
