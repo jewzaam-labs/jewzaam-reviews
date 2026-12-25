@@ -268,10 +268,17 @@ def gather_standards(project_root: str) -> str:
 
     for name in ("CLAUDE.md", "AGENTS.md"):
         path = Path(project_root) / name
-        if path.is_file():
-            parts.append(
-                f"### Project standards ({name})\n\n{path.read_text(encoding='utf-8')}"
-            )
+        # A symlink in the reviewed repo could point at any local file and
+        # inline it into every prompt; skip links and anything resolving outside.
+        if path.is_symlink() or not path.is_file():
+            continue
+        if not path.resolve().is_relative_to(Path(project_root).resolve()):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # cosmetic context: degrade, never kill the review
+        parts.append(f"### Project standards ({name})\n\n{text}")
 
     return "\n\n".join(parts)
 
@@ -312,8 +319,16 @@ def _external_standards(project_root: str) -> str:
     owner = _remote_owner(url)
     if gh_user.stdout.strip() != owner:
         return ""
-    text = claude_md.read_text(encoding="utf-8")
-    return re.sub(r"\]\(([^)]+)\)", r"](~/source/standards/\1)", text)
+    try:
+        text = claude_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    # Relative targets only: URLs (scheme:), anchors (#) and absolute paths stay.
+    return re.sub(
+        r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#|/)([^)]+)\)",
+        r"](~/source/standards/\1)",
+        text,
+    )
 
 
 _LANGUAGE_EXTENSIONS = {
@@ -411,8 +426,8 @@ def probe_project(project_root: str) -> tuple[str, str, str, str]:
             pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
             if "test" in pkg.get("scripts", {}):
                 test_framework = "npm test"
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError, AttributeError, TypeError):
+            pass  # advisory metadata: a package.json that is not an object is not fatal
     elif language == "Go":
         test_framework = "go test"
 
