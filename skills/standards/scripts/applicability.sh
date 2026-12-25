@@ -287,11 +287,12 @@ case "$url" in
   *://*)
     rest=${url#*://}; authority=${rest%%/*}
     [ "$authority" != "$rest" ] && path=${rest#*/}
-    host=${authority##*@}; host=${host%%:*} ;;
+    # Strict authority: "#", "?" or "\" before "@host" would make another host read as this one.
+    [[ "$authority" =~ ^([^@/#?\\]*@)?[A-Za-z0-9.-]+(:[0-9]+)?$ ]] && { host=${authority##*@}; host=${host%%:*}; } ;;
   *:*)
     # scp-like [user@]host:owner/repo; a "/" before the first ":" is a local path
     pre=${url%%:*}
-    case "$pre" in */*) ;; *) host=${pre##*@}; path=${url#*:} ;; esac ;;
+    [[ "$pre" =~ ^([^@/#?\\]*@)?[A-Za-z0-9.-]+$ ]] && { host=${pre##*@}; path=${url#*:}; } ;;
 esac
 host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
 case "$host" in

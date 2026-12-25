@@ -75,6 +75,10 @@ class TestOwnerGateHost:
             "https://evil.example/a@github.com/jewzaam/x",
             "/tmp/x@github.com:jewzaam/y",
             "https://github.com/someone/jewzaam",
+            "https://evil.example#@github.com/jewzaam/x",
+            "https://evil.example?@github.com/jewzaam/x",
+            "https://evil.example\\@github.com/jewzaam/x",
+            "evil.example#@github.com:jewzaam/x",
         ],
     )
     def test_spoofed_origin_refused(self, tmp_path, url):
