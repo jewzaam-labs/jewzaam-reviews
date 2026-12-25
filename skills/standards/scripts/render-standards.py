@@ -82,6 +82,9 @@ def _build_standards_envelope(
             raise ValueError(
                 f'finding "{title}": missing required `locations` array'
             )
+        for key in ("subdomain", "severity", "issue", "why_it_matters", "suggested_fix"):
+            if key not in raw:
+                raise ValueError(f'finding "{title}": missing required key `{key}`')
         locations = raw["locations"]
         subdomain = raw["subdomain"]
         findings.append(

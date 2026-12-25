@@ -95,6 +95,8 @@ def _validated_hashes(verdicts_dir: Path) -> set[str]:
             data = safe_load_json(path)
         except (OSError, json.JSONDecodeError, ValueError):
             continue
+        if not isinstance(data, dict):
+            continue
         for verdict in data.get("verdicts") or []:
             try:
                 hashes.add(verdict["finding_ref"]["content_hash"])

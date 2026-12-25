@@ -141,14 +141,17 @@ def scan_file(path: Path) -> list[tuple[str, int, str]]:
                 for label, pattern in applicable:
                     if pattern.search(line):
                         hits.append((label, lineno, line.rstrip()))
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"find_external_calls: warning: could not scan {path}: {exc}", file=sys.stderr)
     return hits
 
 
 def walk(root: Path):
     import os as _os
-    for dirpath, dirnames, filenames in _os.walk(root):
+    def _walk_error(exc):
+        print(f"find_external_calls: warning: could not read {exc.filename}: {exc}", file=sys.stderr)
+
+    for dirpath, dirnames, filenames in _os.walk(root, onerror=_walk_error):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for fname in filenames:
             path = Path(dirpath) / fname
