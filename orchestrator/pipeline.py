@@ -206,6 +206,9 @@ class RunState:
     # a selector that fell back — shows up here as a row, so reading the run
     # never means reconstructing it from logs.
     steps: list[dict] = field(default_factory=list)
+    # Labels of agents whose budget-stopped session was harvested: their output
+    # is partial, so the stage must not report a clean success.
+    harvested: list[str] = field(default_factory=list)
 
     def record_step(self, name: str, status: str, detail: str = "") -> None:
         """Append one step outcome. `status` is ok|degraded|skipped|failed."""
@@ -366,6 +369,7 @@ def _harvest(state, stage, label, model, harvest, stopped, schema):
     )
     if failure_reason is not None:
         return None
+    state.harvested.append(label)
     state.issues.append(
         {
             "severity": "warning",
@@ -388,6 +392,7 @@ def _record_fan_out_step(
     failed: list[str],
     *,
     empty_is_fatal: bool = False,
+    partial: list[str] = (),
 ) -> None:
     """One run-report row for a whole agent stage.
 
@@ -402,16 +407,21 @@ def _record_fan_out_step(
     if total == 0:
         state.record_step(step, "skipped", f"no {plural_noun} to run")
         return
-    if not failed:
+    if not failed and not partial:
         state.record_step(step, "ok", f"{total}/{total} {plural_noun} succeeded")
         return
     status = "failed" if (empty_is_fatal and len(failed) == total) else "degraded"
-    state.record_step(
-        step,
-        status,
-        f"{total - len(failed)}/{total} {plural_noun} succeeded; failed: "
-        + ", ".join(sorted(failed)),
-    )
+    detail = f"{total - len(failed)}/{total} {plural_noun} succeeded"
+    if failed:
+        detail += "; failed: " + ", ".join(sorted(failed))
+    if partial:
+        detail += "; partial (budget-stopped, harvested): " + ", ".join(sorted(partial))
+    state.record_step(step, status, detail)
+
+
+def _denied_tool(denial) -> str:
+    name = denial.get("tool_name") if isinstance(denial, dict) else None
+    return str(name)[:80] if name else "(unknown)"
 
 
 def _record_agent_failure(state, component: str, result) -> None:
@@ -429,7 +439,9 @@ def _record_agent_failure(state, component: str, result) -> None:
             {
                 "severity": "warning",
                 "kind": "permission_denied",
-                "message": f"{component}: denied {json.dumps(denial)[:200]}",
+                # Tool name only: the input is reviewed-repo content and issues[]
+                # reaches the shared findings file and PR comments.
+                "message": f"{component}: denied tool {_denied_tool(denial)}",
                 "source_component": component,
             }
         )
@@ -754,7 +766,13 @@ def _dispatch_review_agents(state, selected, dimensions, unit_plan=None) -> None
         ),
     )
     _record_fan_out_step(
-        state, "review", "lens agents", len(jobs), failed, empty_is_fatal=True
+        state,
+        "review",
+        "lens agents",
+        len(jobs),
+        failed,
+        empty_is_fatal=True,
+        partial=[job["label"] for job in jobs if job["label"] in state.harvested],
     )
 
 
@@ -1232,6 +1250,8 @@ def _load_saved_selection(state, selection_file: Path | None):
         selection_file.unlink(missing_ok=True)
         return None
     selection_file.unlink(missing_ok=True)
+    if not isinstance(saved, dict):
+        return None
     if saved.get("head") != _head_sha(state.options.project_root):
         print("saved lens selection is stale (HEAD moved); re-running selector", file=sys.stderr)
         return None
@@ -1244,9 +1264,12 @@ def _load_saved_selection(state, selection_file: Path | None):
     costs = saved.get("costs")
     for entry in costs if isinstance(costs, list) else []:
         if isinstance(entry, dict):
-            state.costs.append(
-                CostEntry(**{k: v for k, v in entry.items() if k in known_fields})
-            )
+            try:
+                state.costs.append(
+                    CostEntry(**{k: v for k, v in entry.items() if k in known_fields})
+                )
+            except TypeError:
+                continue  # entry missing a required field: skip it, keep the rest
     output = saved.get("selector_output")
     return output if isinstance(output, dict) else None
 
@@ -1562,6 +1585,8 @@ def run_rerender(options: Options) -> int:
     saved = tmp_dir / RUN_REPORT_FILENAME
     try:
         report = json.loads(saved.read_text(encoding="utf-8"))
+        if not isinstance(report, dict) or not isinstance(report.get("steps", []), list):
+            raise ValueError("not a run report object with a steps list")
         state.run_id = report.get("run_id") or state.run_id
         # Restored, not re-derived: state.run_report() reads it off options, so
         # a rerender under a different harness would relabel a run it did not
