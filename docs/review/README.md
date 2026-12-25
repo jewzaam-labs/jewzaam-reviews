@@ -113,7 +113,7 @@ user maps levels to models through the environment:
 | `REVIEW_ORCHESTRATOR_MODEL_DEEP` | Model id sent verbatim as `--model` to `deep` agents | No `--model`; the harness's own configuration decides |
 | `REVIEW_ORCHESTRATOR_MODEL_FOCUSED` | Same, for `focused` agents | Same |
 | `REVIEW_ORCHESTRATOR_BUDGET_USD_DEEP` | Per-agent spend cap in USD for `deep` agents | `6.0` |
-| `REVIEW_ORCHESTRATOR_BUDGET_USD_FOCUSED` | Same, for `focused` agents | `2.0` |
+| `REVIEW_ORCHESTRATOR_BUDGET_USD_FOCUSED` | Same, for `focused` agents | `3.0` |
 
 Set both model variables to the same id to run every agent on one model. The
 cost table names the model that ran, or `<harness>:default` when none was set.
