@@ -122,7 +122,8 @@ def is_generated(path: Path) -> bool:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as f:
             head = "".join(next(f, "") for _ in range(5)).lower()
-    except OSError:
+    except OSError as exc:
+        print(f"warning: could not read {path} for generated-file check: {exc}", file=sys.stderr)
         return False
     return any(marker in head for marker in GENERATED_MARKERS)
 
@@ -139,7 +140,8 @@ def count_lines(path: Path) -> int:
     try:
         with path.open("rb") as f:
             return sum(1 for _ in f)
-    except OSError:
+    except OSError as exc:
+        print(f"warning: skipped {path}, counted as 0 lines: {exc}", file=sys.stderr)
         return 0
 
 

@@ -70,6 +70,13 @@ def _build_c4_envelope(
                 f"c4-reverse-engineer finding '{raw.get('title', '<no title>')}' has no "
                 "locations; must cite both the artifact section and the code line"
             )
+        for key in ("title", "severity", "issue", "why_it_matters", "suggested_fix",
+                    "artifact", "verdict", "spec_says", "code_says", "evidence"):
+            if key not in raw:
+                raise ValueError(
+                    f"c4-reverse-engineer finding '{raw.get('title', '<no title>')}' "
+                    f"is missing required key `{key}`"
+                )
         findings.append(
             {
                 "title": raw["title"],
@@ -241,7 +248,11 @@ def main(argv: list[str]) -> int:
         logger.error("%s", exc)
         return 1
 
-    envelope = _build_c4_envelope(pre_render, args.project_name, issues)
+    try:
+        envelope = _build_c4_envelope(pre_render, args.project_name, issues)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 1
 
     try:
         validate_envelope(envelope)
