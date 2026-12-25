@@ -282,10 +282,20 @@ def _file_pieces(root: str, merge_base: str, path: str, limit: int) -> list[tupl
         if size:
             pieces.append(((a, b), size))
     # Merge neighbours up to the limit; label each group by its line range.
+    # Pieces with no changed lines were dropped above, so a group's label also
+    # spans the unchanged code between its pieces: cut the group wherever that
+    # real span would pass the limit.
+    sizes = dict(pieces)
     out = []
     for group in _pack([(span, size) for span, size in pieces], limit):
-        size = sum(s for span, s in pieces if span in group)
-        out.append((f"{path}:{group[0][0]}-{group[-1][1]}", size))
+        chunks: list[list[tuple[int, int]]] = [[]]
+        for span in group:
+            if chunks[-1] and span[1] - chunks[-1][0][0] + 1 > limit:
+                chunks.append([])
+            chunks[-1].append(span)
+        for chunk in chunks:
+            size = sum(sizes[span] for span in chunk)
+            out.append((f"{path}:{chunk[0][0]}-{chunk[-1][1]}", size))
     return out
 
 
