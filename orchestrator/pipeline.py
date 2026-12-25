@@ -1642,6 +1642,15 @@ def run_review(options: Options, selection_file: Path | None = None) -> int:
         return 2
 
     state = RunState(options=options, scope=review_scope)
+    for reason in review_scope.standards_skipped:
+        state.issues.append(
+            {
+                "severity": "warning",
+                "kind": "tool_unavailable",
+                "message": f"project standards skipped: {reason}",
+                "source_component": "scope",
+            }
+        )
     state.record_step(
         "scope",
         "degraded" if options.pr_number and not review_scope.merge_base else "ok",

@@ -10,7 +10,7 @@ import json
 import re
 import subprocess
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -38,6 +38,9 @@ class ReviewScope:
     pr_scope_text: str = ""  # "## PR Scope" block for agent prompts
     guidance: str = ""
     standards: str = ""  # external + local standards text
+    # Why each CLAUDE.md/AGENTS.md was left out of `standards`; the pipeline
+    # turns these into warning issues so the degradation is in the run report.
+    standards_skipped: list[str] = field(default_factory=list)
     scope_slug: str = ""  # e.g. "pr-42"; empty when unconstrained
     # Why the thing under review exists: PR/issue description, acceptance
     # criteria, or what the person running the review said it is for. Gathered
@@ -254,12 +257,15 @@ Merge base: {base[:12]} (against {base_branch})
     return text, base
 
 
-def gather_standards(project_root: str) -> str:
+def gather_standards(project_root: str, skipped: list[str] | None = None) -> str:
     """External standards plus local CLAUDE.md/AGENTS.md.
 
     External standards inject only for user-owned repos (gh login == origin
-    owner) when ~/source/standards exists; every failure degrades to "".
+    owner) when ~/source/standards exists; every failure degrades to "". Why a
+    local file was left out is appended to `skipped` when given.
     """
+    if skipped is None:
+        skipped = []
     parts: list[str] = []
 
     external = _external_standards(project_root)
@@ -270,13 +276,18 @@ def gather_standards(project_root: str) -> str:
         path = Path(project_root) / name
         # A symlink in the reviewed repo could point at any local file and
         # inline it into every prompt; skip links and anything resolving outside.
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink():
+            skipped.append(f"{name} is a symlink")
+            continue
+        if not path.is_file():
             continue
         if not path.resolve().is_relative_to(Path(project_root).resolve()):
+            skipped.append(f"{name} resolves outside the project root")
             continue
         try:
             text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError) as exc:
+            skipped.append(f"{name} unreadable ({exc})")
             continue  # cosmetic context: degrade, never kill the review
         parts.append(f"### Project standards ({name})\n\n{text}")
 
@@ -446,6 +457,7 @@ def compute_scope(
     default_branch = check_git_context(project_root)
     name, language, build_system, test_framework = probe_project(project_root)
 
+    standards_skipped: list[str] = []
     scope = ReviewScope(
         project_root=project_root,
         project_name=name,
@@ -455,7 +467,8 @@ def compute_scope(
         test_framework=test_framework,
         pr_number=pr_number,
         guidance=guidance.strip(),
-        standards=gather_standards(project_root),
+        standards=gather_standards(project_root, standards_skipped),
+        standards_skipped=standards_skipped,
         intent=intent.strip(),
         profile=profile,
     )

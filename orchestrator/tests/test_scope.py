@@ -152,6 +152,14 @@ class TestStandards:
         assert "Project standards (CLAUDE.md)" in text
         assert "Use tabs." in text
 
+    def test_skipped_file_is_reported(self, git_repo, monkeypatch):
+        monkeypatch.setattr(scope, "_external_standards", lambda root: "")
+        (git_repo / "CLAUDE.md").write_bytes(bytes([0xFF, 0xFE, 0x80]))
+        skipped: list[str] = []
+        assert scope.gather_standards(str(git_repo), skipped) == ""
+        assert len(skipped) == 1 and skipped[0].startswith("CLAUDE.md unreadable")
+        assert scope.compute_scope(str(git_repo), None, "").standards_skipped
+
     def test_absent_files_yield_empty(self, git_repo, monkeypatch):
         monkeypatch.setattr(scope, "_external_standards", lambda root: "")
         assert scope.gather_standards(str(git_repo)) == ""
