@@ -1,6 +1,6 @@
 {
   "name": "jewzaam-reviews",
-  "version": "0.12.27",
+  "version": "0.12.28",
   "description": "Review pipeline skills: producer skills (review, standards, update-pr, c4-reverse-engineer) emit Findings-<skill>.json (validated against schemas/findings.schema.json) plus a script-rendered .md view; apply-review consumes the JSON, commits one finding at a time, and emits Report-apply-review.json.",
   "author": {
     "name": "Naveen Malik"

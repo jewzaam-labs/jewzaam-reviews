@@ -8,7 +8,7 @@
 # Discovery cascade (first match wins):
 #   1. Explicit paths — directories/files passed as arguments
 #   2. Repo-local — docs/standards/ in the current repo
-#   3. External — ~/source/standards/ (owner-gated: jewzaam/nmalik/thelenorith)
+#   3. External — ~/source/standards/ (owner-gated: jewzaam/nmalik/thelenorith on github.com or gitlab.com)
 #
 # Arguments ($1): space-separated tokens. Each token that is an existing
 #   directory or file is a standards source. Tokens after the last file/dir
@@ -279,8 +279,27 @@ fi
 # ============================================================
 url=$(git remote get-url origin 2>/dev/null) || { echo "NOT_APPLICABLE: no origin remote"; exit 0; }
 url=${url%%/}
-owner=${url%/*}
-owner=${owner##*[/:]}
+# The owner only means something on a known host: take host and path apart instead of
+# pattern-matching the tail, so "https://other.host/jewzaam/x" and
+# "https://other.host/a@github.com/jewzaam/x" do not pass as user-owned.
+host=""; path=""
+case "$url" in
+  *://*)
+    rest=${url#*://}; authority=${rest%%/*}
+    [ "$authority" != "$rest" ] && path=${rest#*/}
+    host=${authority##*@}; host=${host%%:*} ;;
+  *:*)
+    # scp-like [user@]host:owner/repo; a "/" before the first ":" is a local path
+    pre=${url%%:*}
+    case "$pre" in */*) ;; *) host=${pre##*@}; path=${url#*:} ;; esac ;;
+esac
+host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+case "$host" in
+  github.com|gitlab.com) ;;
+  *) echo "NOT_APPLICABLE: origin host '${host:-none}' is not github.com or gitlab.com"; exit 0 ;;
+esac
+path=${path#/}
+owner=${path%%/*}
 
 case "$owner" in
   jewzaam|nmalik|thelenorith) ;;

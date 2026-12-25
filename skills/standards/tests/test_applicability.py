@@ -36,7 +36,7 @@ def _run(*, cwd: str, home: str, args: str = "", env_extra: dict | None = None) 
     )
 
 
-def _init_repo(tmp_path: Path, *, owner: str = "jewzaam") -> Path:
+def _init_repo(tmp_path: Path, *, owner: str = "jewzaam", url: str = "") -> Path:
     """Create a bare git repo with a controlled origin remote."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -47,7 +47,7 @@ def _init_repo(tmp_path: Path, *, owner: str = "jewzaam") -> Path:
         check=True,
     )
     subprocess.run(
-        ["git", "remote", "add", "origin", f"git@github.com:{owner}/test-repo.git"],
+        ["git", "remote", "add", "origin", url or f"git@github.com:{owner}/test-repo.git"],
         cwd=str(repo),
         capture_output=True,
         check=True,
@@ -62,6 +62,44 @@ def _init_standards(tmp_path: Path, claude_md: str) -> Path:
     standards.mkdir(parents=True)
     (standards / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
     return home
+
+
+class TestOwnerGateHost:
+    """The owner counts only on a known host; path tricks must not pass."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://evil.example/jewzaam/x.git",
+            "git@evil.example:jewzaam/x.git",
+            "https://evil.example/a@github.com/jewzaam/x",
+            "/tmp/x@github.com:jewzaam/y",
+            "https://github.com/someone/jewzaam",
+        ],
+    )
+    def test_spoofed_origin_refused(self, tmp_path, url):
+        repo = _init_repo(tmp_path, url=url)
+        home = _init_standards(tmp_path, "## Common\n")
+        result = _run(cwd=str(repo), home=str(home))
+        assert result.returncode == 0
+        assert result.stdout.startswith("NOT_APPLICABLE")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "git@github.com:jewzaam/x.git",
+            "https://github.com/jewzaam/x",
+            "https://user@GitHub.com/jewzaam/x.git",
+            "ssh://git@github.com:22/jewzaam/x.git",
+            "git@gitlab.com:nmalik/group/x.git",
+        ],
+    )
+    def test_real_origin_accepted(self, tmp_path, url):
+        repo = _init_repo(tmp_path, url=url)
+        home = _init_standards(tmp_path, "## Common\n")
+        result = _run(cwd=str(repo), home=str(home))
+        assert result.returncode == 0
+        assert result.stdout.startswith("SOURCE: external")
 
 
 class TestNotApplicable:
