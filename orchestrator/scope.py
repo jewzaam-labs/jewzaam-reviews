@@ -287,7 +287,7 @@ def gather_standards(project_root: str, skipped: list[str] | None = None) -> str
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            skipped.append(f"{name} unreadable ({exc})")
+            skipped.append(f"{name} unreadable ({type(exc).__name__})")  # no exc text: it carries the local path
             continue  # cosmetic context: degrade, never kill the review
         parts.append(f"### Project standards ({name})\n\n{text}")
 
