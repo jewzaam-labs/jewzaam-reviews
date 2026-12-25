@@ -114,6 +114,19 @@ def redact_prompt(prompt: str, redact_text: str | None) -> str:
     return prompt.replace(redact_text, "[guidance redacted from trace]")
 
 
+def _redact_json(value, redact_text: str | None):
+    """Apply the guidance redaction to any JSON-able value (result, error).
+
+    Replaces the JSON-escaped form too, so guidance with quotes or newlines
+    is still caught inside a serialized CLI result.
+    """
+    if not redact_text or value is None:
+        return value
+    text = json.dumps(value, default=str)
+    escaped = json.dumps(redact_text)[1:-1]
+    return json.loads(text.replace(escaped, "[guidance redacted from trace]"))
+
+
 def _write_trace(trace_file, record: dict) -> None:
     """Append one JSON line to the agent trace.
 
@@ -194,7 +207,13 @@ def _telemetry_env_from_file() -> dict:
         if not candidate or not Path(candidate).is_file():
             continue
         loaded: dict = {}
-        for line in Path(candidate).read_text(encoding="utf-8").splitlines():
+        try:
+            # utf-8-sig: a BOM must not hide the first key. Optional config
+            # that is unreadable or not UTF-8 is skipped, never fatal.
+            text = Path(candidate).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -262,7 +281,9 @@ def _codex_env() -> tuple[dict, Path]:
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("CODEX_") or key in _ENV_INHERIT
+        if not key.startswith(("CODEX_", "CLAUDE"))
+        or key in _ENV_INHERIT
+        or key in _ENV_KEEP
     }
     env["CODEX_HOME"] = str(child_home)
     return env, child_home
@@ -554,13 +575,13 @@ def run_agent(
                 "allowed_tools": allowed_tools,
                 "cwd": cwd,
                 "elapsed_s": round(time.monotonic() - started, 3),
-                "error": agent_result.error,
+                "error": _redact_json(agent_result.error, redact),
                 "cost_usd": agent_result.cost_usd,
                 "token_usage": agent_result.token_usage,
                 "normalized_tokens": normalize_token_usage(agent_result.token_usage),
-                "denials": agent_result.permission_denials,
+                "denials": _redact_json(agent_result.permission_denials, redact),
                 "prompt": redact_prompt(prompt, redact),
-                "result": raw_result,
+                "result": _redact_json(raw_result, redact),
             },
         )
         return agent_result
@@ -619,22 +640,38 @@ def run_agent(
         # Codex takes reasoning effort as a config key, not a flag.
         if effort:
             argv += ["-c", f"model_reasoning_effort={effort}"]
-        if schema is not None:
-            schema_file = tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", prefix="review-schema-", delete=False
+        try:
+            if schema is not None:
+                schema_file = tempfile.NamedTemporaryFile(
+                    mode="w", suffix=".json", prefix="review-schema-", delete=False
+                )
+                json.dump(schema, schema_file)
+                schema_file.close()
+                argv += ["--output-schema", schema_file.name]
+            argv.append("-")
+            child_env, codex_home = _codex_env()
+            if debug_file is not None:
+                # Codex has no `--debug-file`. Its JSONL event stream is the
+                # closest thing, and pointing stdout straight at the log makes it
+                # readable *while* the agent runs — which is the whole point of
+                # the file. It is read back below for parsing, so it serves both.
+                Path(debug_file).parent.mkdir(parents=True, exist_ok=True)
+                codex_log = os.fdopen(
+                    os.open(str(debug_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+                    "w",
+                    encoding="utf-8",
+                )
+        except OSError as exc:
+            # Setup failures return a traced error like a failed spawn, not a raise.
+            if codex_log is not None:
+                codex_log.close()
+            if schema_file is not None:
+                Path(schema_file.name).unlink(missing_ok=True)
+            if codex_home is not None:
+                shutil.rmtree(codex_home, ignore_errors=True)
+            return _finish(
+                AgentResult(error=f"failed to prepare codex: {exc}", error_category="spawn")
             )
-            json.dump(schema, schema_file)
-            schema_file.close()
-            argv += ["--output-schema", schema_file.name]
-        argv.append("-")
-        child_env, codex_home = _codex_env()
-        if debug_file is not None:
-            # Codex has no `--debug-file`. Its JSONL event stream is the
-            # closest thing, and pointing stdout straight at the log makes it
-            # readable *while* the agent runs — which is the whole point of
-            # the file. It is read back below for parsing, so it serves both.
-            Path(debug_file).parent.mkdir(parents=True, exist_ok=True)
-            codex_log = open(debug_file, "w", encoding="utf-8")
     if otel_attributes:
         pairs = ",".join(
             f"{key}={re.sub(r'[,=]', '-', str(value))}"
@@ -653,7 +690,12 @@ def run_agent(
             stdin=subprocess.PIPE,
             stdout=codex_log if codex_log is not None else subprocess.PIPE,
             stderr=subprocess.PIPE,
+            # Explicit UTF-8: the default is the locale codepage (cp1252 on
+            # Windows), where a prompt character outside it kills the stdin
+            # writer with UnicodeEncodeError and the agent gets no input.
             text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=True,
         )
     except OSError as exc:
