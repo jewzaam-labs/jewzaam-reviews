@@ -1236,6 +1236,18 @@ def run_select_only(options: Options, selection_file: Path) -> int:
     return 0
 
 
+def _warn_selection_loss(state, message: str) -> None:
+    """Surface lost selector spend in the run report instead of dropping it silently."""
+    state.issues.append(
+        {
+            "severity": "warning",
+            "kind": "tool_unavailable",
+            "message": message,
+            "source_component": "select",
+        }
+    )
+
+
 def _load_saved_selection(state, selection_file: Path | None):
     """Selector output saved by --select-only, if present and HEAD matches.
 
@@ -1246,8 +1258,9 @@ def _load_saved_selection(state, selection_file: Path | None):
         return None
     try:
         saved = json.loads(selection_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, OSError) as exc:
         selection_file.unlink(missing_ok=True)
+        _warn_selection_loss(state, f"saved selection file unreadable ({exc}); its cost entries are lost")
         return None
     selection_file.unlink(missing_ok=True)
     if not isinstance(saved, dict):
@@ -1262,14 +1275,16 @@ def _load_saved_selection(state, selection_file: Path | None):
         state.run_id = saved_run_id
     known_fields = {f.name for f in fields(CostEntry)}
     costs = saved.get("costs")
+    dropped = 0
     for entry in costs if isinstance(costs, list) else []:
-        if isinstance(entry, dict):
-            try:
-                state.costs.append(
-                    CostEntry(**{k: v for k, v in entry.items() if k in known_fields})
-                )
-            except TypeError:
-                continue  # entry missing a required field: skip it, keep the rest
+        try:
+            state.costs.append(CostEntry(**{k: v for k, v in entry.items() if k in known_fields}))
+        except (TypeError, AttributeError):
+            dropped += 1  # malformed entry: skip it, keep the rest, but say so
+    if dropped:
+        _warn_selection_loss(
+            state, f"{dropped} malformed saved selector cost entries skipped; the cost ledger understates spend"
+        )
     output = saved.get("selector_output")
     return output if isinstance(output, dict) else None
 

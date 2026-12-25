@@ -82,6 +82,18 @@ def test_saved_selection_skips_malformed_cost_entry(git_repo, monkeypatch):
     assert [c.label for c in state.costs] == ["l"]
 
 
+def test_saved_selection_loss_is_reported_as_issue(git_repo, monkeypatch):
+    state = _state(git_repo)
+    monkeypatch.setattr(pipeline, "_head_sha", lambda root: "abc")
+    sel = git_repo / "sel.json"
+    sel.write_text(json.dumps({"head": "abc", "costs": [{"stage": "x"}, "junk"]}), encoding="utf-8")
+    pipeline._load_saved_selection(state, sel)
+    assert "2 malformed" in state.issues[-1]["message"]
+    sel.write_text("{not json", encoding="utf-8")
+    assert pipeline._load_saved_selection(state, sel) is None
+    assert "unreadable" in state.issues[-1]["message"]
+
+
 def test_rerender_tolerates_non_object_run_report(git_repo, monkeypatch):
     tmp_dir = git_repo / pipeline.TMP_DIR_NAME
     (tmp_dir / "20-findings").mkdir(parents=True)
