@@ -19,18 +19,7 @@ concurrency:
 jobs:
   check-resolved-schemas:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: make install-dev PY_SYS=python
-
-      - name: Verify resolved schemas are up-to-date
-        run: make check-resolved-schemas PY_SYS=python
+    uses: jewzaam-labs/standards/.github/workflows/make-target.yml@341f09106c64aaea31115d6a177906156cb38653 # standards main 2026-12-29
+    with:
+      targets: check-resolved-schemas PY_SYS=python
+      install-dev: true
