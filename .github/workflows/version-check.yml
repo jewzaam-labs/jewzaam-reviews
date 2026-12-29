@@ -6,6 +6,7 @@ on:
     branches: [main]
   merge_group:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
 
 permissions:
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -34,7 +36,7 @@ jobs:
         run: make test PY_SYS=python
 
   version-check:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
 
     steps:
