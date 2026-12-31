@@ -322,12 +322,29 @@ def disable_local(reason: str = "") -> None:
 
 
 def _probe_window() -> float:
+    raw = os.environ.get(_LOCAL_PROBE_WINDOW_ENV)
+    if raw is None:
+        return float(_LOCAL_PROBE_WINDOW_S)
+
+    def warn(effect: str) -> None:
+        print(
+            f"warning: {_LOCAL_PROBE_WINDOW_ENV}={raw!r} {effect}",
+            file=sys.stderr,
+        )
+
     try:
-        w = float(os.environ.get(_LOCAL_PROBE_WINDOW_ENV, _LOCAL_PROBE_WINDOW_S))
+        w = float(raw)
     except ValueError:
+        warn("is not a number: one probe attempt, no retry")
         return 0.0
     # inf/nan would spin forever holding the lock: single attempt; cap the rest.
-    return min(max(0.0, w), _LOCAL_PROBE_WINDOW_MAX_S) if math.isfinite(w) else 0.0
+    if not math.isfinite(w) or w < 0:
+        warn("is not a finite, non-negative number: one probe attempt, no retry")
+        return 0.0
+    if w > _LOCAL_PROBE_WINDOW_MAX_S:
+        warn(f"is above the maximum: using {_LOCAL_PROBE_WINDOW_MAX_S} s")
+        return float(_LOCAL_PROBE_WINDOW_MAX_S)
+    return w
 
 
 def _probe_once(base_url: str) -> tuple[bool, str]:
