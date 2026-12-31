@@ -13,7 +13,7 @@ endif
 # ~/source/standards/build/makefile.md).
 PY_SYS ?= python3
 
-check: test version-check check-resolved-schemas  ## Run all checks
+check: version-check check-resolved-schemas test ## Run all checks
 
 $(PYTHON):
 	$(PY_SYS) -m venv $(VENV_DIR)
