@@ -363,7 +363,11 @@ def _probe_local(base_url: str) -> bool:
     """Unauthenticated GET <base>/health, retried within a window, cached once per run."""
     global _local_probe
     with _local_lock:
-        if _local_probe is None or time.monotonic() - _local_probe[0] > _LOCAL_PROBE_TTL_S:
+        # A success is re-checked after the TTL; a failure (a full retry window already
+        # spent) is kept for the rest of the run, so agents never queue behind a second window.
+        if _local_probe is None or (
+            _local_probe[1] and time.monotonic() - _local_probe[0] > _LOCAL_PROBE_TTL_S
+        ):
             window = _probe_window()
             start = _probe_clock()
             while True:
