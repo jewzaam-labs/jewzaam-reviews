@@ -1328,6 +1328,17 @@ class TestLocalBackend:
         assert backend._probe_local("http://llm:8080") is False
         assert len(calls) == attempts  # cap 300 s: attempts at t=0..297
 
+    @pytest.mark.parametrize("window,warns", [
+        ("abc", True), ("-5", True), ("inf", True), ("nan", True), ("1e9", True),
+        ("0", False), ("60", False)])
+    def test_probe_window_warns_on_bad_value(self, monkeypatch, capsys, window, warns):
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW", window)
+        backend._probe_window()
+        err = capsys.readouterr().err
+        assert ("REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW" in err) is warns
+        if warns:
+            assert repr(window) in err
+
     @pytest.mark.parametrize("window", ["0", "abc", "-5"])
     def test_probe_bad_window_single_attempt(self, monkeypatch, window):
         calls, sleeps = self._retry_env(monkeypatch, ["down"], window=window)

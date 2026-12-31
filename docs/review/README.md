@@ -125,10 +125,10 @@ cost table names the model that ran, or `<harness>:default` when none was set.
 
 Local backend: `GET <base>/health` (5 s timeout per attempt) must return 200
 or the step runs on Claude. A failed attempt is retried every 3 s until
-`REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW` seconds (default 60; 0 or invalid = one
+`REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW` seconds (default 60; 0, invalid or negative = one
 attempt) have passed, because the first connection after idle over a proxy can
 fail or stall. Worst case is about the window plus one attempt timeout (5 s); the
-window is capped at 300 s. The one outcome and the last failure reason are cached 30 s. The child of a local step gets only the local token:
+window is capped at 300 s; an invalid, non-finite, negative or over-cap value prints a warning to stderr. The one outcome and the last failure reason are cached 30 s. The child of a local step gets only the local token:
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the
 Vertex/Bedrock switches are removed from its env, and with no local token
 configured it gets none.
