@@ -124,7 +124,16 @@ Set both model variables to the same id to run every agent on one model. The
 cost table names the model that ran, or `<harness>:default` when none was set.
 
 Local backend: `GET <base>/health` (3 s timeout, cached 30 s) must return 200
-or the step runs on Claude. A local attempt that fails on transport (no
+or the step runs on Claude. The child of a local step gets only the local token:
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the
+Vertex/Bedrock switches are removed from its env, and with no local token
+configured it gets none.
+
+Every fallback of a configured local backend to Claude (probe failed with its
+exception text, token file unreadable, disabled after a transport failure) is
+recorded once per stage: a degraded `select-local` / `dedup-local` row in the run
+report, a `tool_unavailable` warning issue, and `local_fallback_reason` in each
+`agent-trace.jsonl` line. An unconfigured backend records nothing. A local attempt that fails on transport (no
 connection, HTTP 5xx, timeout) moves the retry and the rest of the run to
 Claude. A schema or protocol failure does not: it is retried locally and
 reported, so local model quality problems stay visible. The cost table's model

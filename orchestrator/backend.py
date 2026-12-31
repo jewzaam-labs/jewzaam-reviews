@@ -67,6 +67,9 @@ class AgentResult:
     # may move a retry to Claude.
     local: bool = False
     transport_error: bool = False
+    # Why a configured local backend did not run this agent (Claude did).
+    # Empty when local ran or was never configured. Never holds a token.
+    local_fallback_reason: str = ""
 
 
 def normalize_token_usage(usage: dict) -> float:
@@ -287,14 +290,25 @@ _LOCAL_PROBE_TTL_S = 30
 # A dead server must fail an agent fast, not after the CLI's 10 retries.
 _LOCAL_CHILD_ENV = {"CLAUDE_CODE_MAX_RETRIES": "1", "API_TIMEOUT_MS": "120000"}
 _local_lock = threading.Lock()
-_local_probe: tuple[float, bool] | None = None
+_local_probe: tuple[float, bool, str] | None = None
 _local_disabled = False
+_local_disabled_reason = ""
+# The child talks to the local server, so none of the parent's Claude
+# credentials or provider selection may travel with it.
+_LOCAL_DROP_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_BEDROCK",
+)
 
 
-def disable_local() -> None:
+def disable_local(reason: str = "") -> None:
     """Route the rest of the run to Claude, after a local transport failure."""
-    global _local_disabled
+    global _local_disabled, _local_disabled_reason
     _local_disabled = True
+    _local_disabled_reason = reason
 
 
 def _probe_local(base_url: str) -> bool:
@@ -303,40 +317,52 @@ def _probe_local(base_url: str) -> bool:
     with _local_lock:
         now = time.monotonic()
         if _local_probe is None or now - _local_probe[0] > _LOCAL_PROBE_TTL_S:
+            why = ""
             try:
                 with urllib.request.urlopen(
                     base_url.rstrip("/") + "/health", timeout=_LOCAL_PROBE_TIMEOUT_S
                 ) as resp:
                     ok = resp.status == 200
-            except (OSError, ValueError):
+                    if not ok:
+                        why = f"HTTP {resp.status}"
+            except (OSError, ValueError) as exc:
                 ok = False
-            _local_probe = (now, ok)
+                # Class and message tell refused, 401 and DNS apart.
+                why = f"{type(exc).__name__}: {exc}"[:200]
+            _local_probe = (now, ok, why)
         return _local_probe[1]
 
 
-def _local_overlay() -> dict | None:
-    """Child env overlay for the local backend, or None to use Claude.
+def _local_overlay() -> tuple[dict | None, str]:
+    """(child env overlay, "") for the local backend, or (None, reason) for Claude.
 
-    None when unconfigured, disabled after a failure, the probe fails, or the
-    token file cannot be read. The token is read from a file when
-    `..._TOKEN_FILE_LOCAL` is set, so no key sits on a command line or in a log.
+    Unconfigured is (None, ""): not a fallback, nothing to record. Otherwise the
+    reason says why a configured backend was skipped: disabled after a failure,
+    the probe failed, or the token file cannot be read. The token is read from a
+    file when `..._TOKEN_FILE_LOCAL` is set, so no key sits on a command line
+    or in a log.
     """
     base_url = os.environ.get(_LOCAL_BASE_URL_ENV, "")
-    if not base_url or not resolve_model("local") or _local_disabled:
-        return None
+    if not base_url or not resolve_model("local"):
+        return None, ""
+    if _local_disabled:
+        return None, "disabled after local failure" + (
+            f": {_local_disabled_reason}" if _local_disabled_reason else ""
+        )
     token = os.environ.get(_LOCAL_TOKEN_ENV, "")
     token_file = os.environ.get(_LOCAL_TOKEN_FILE_ENV)
     if token_file:
         try:
             token = Path(token_file).read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
+        except OSError as exc:
+            return None, f"token file unreadable: {type(exc).__name__}"
     if not _probe_local(base_url):
-        return None
+        why = _local_probe[2] if _local_probe else ""
+        return None, "probe failed" + (f": {why}" if why else "")
     overlay = {"ANTHROPIC_BASE_URL": base_url, **_LOCAL_CHILD_ENV}
     if token:
         overlay["ANTHROPIC_AUTH_TOKEN"] = token
-    return overlay
+    return overlay, ""
 
 
 def _codex_env() -> tuple[dict, Path]:
@@ -632,12 +658,15 @@ def run_agent(
     started = time.monotonic()
     # "local" is a level only for the optional local backend; without it the
     # step runs at the "focused" level exactly as before.
-    local_env = _local_overlay() if model == "local" and harness == "claude" else None
+    local_env, fallback_reason = (
+        _local_overlay() if model == "local" and harness == "claude" else (None, "")
+    )
     if model == "local" and local_env is None:
         model = "focused"
 
     def _finish(agent_result: AgentResult, raw_result=None) -> AgentResult:
         agent_result.local = local_env is not None
+        agent_result.local_fallback_reason = fallback_reason
         _write_trace(
             trace_file,
             {
@@ -645,6 +674,7 @@ def run_agent(
                 "label": label,
                 "model": model,
                 "model_used": effective_model or f"{harness}:default",
+                "local_fallback_reason": fallback_reason,
                 "effort": effort,
                 "tools": tools,
                 "allowed_tools": allowed_tools,
@@ -695,6 +725,8 @@ def run_agent(
             argv += ["--allowedTools", ",".join(allowed_tools)]
         child_env = _scrubbed_env()
         if local_env:
+            for key in _LOCAL_DROP_ENV:
+                child_env.pop(key, None)
             child_env.update(local_env)
     else:
         # The outer OpenShell sandbox is the security boundary. Its seccomp

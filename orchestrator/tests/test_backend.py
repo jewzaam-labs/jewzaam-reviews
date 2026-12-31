@@ -1178,6 +1178,77 @@ class TestLocalBackend:
         assert capture["argv"][capture["argv"].index("--model") + 1] == "small"
         assert not res.local
 
+    CREDS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+
+    def _creds(self, monkeypatch):
+        for name in self.CREDS:
+            monkeypatch.setenv(name, "parent-claude-secret")
+
+    def test_local_route_drops_parent_credentials(self, monkeypatch, tmp_path):
+        self._creds(monkeypatch)
+        self._configure(monkeypatch, tmp_path)
+        capture, _ = self._run(monkeypatch)
+        env = capture["kwargs"]["env"]
+        assert env["ANTHROPIC_AUTH_TOKEN"] == "sekret"
+        assert "ANTHROPIC_API_KEY" not in env and "CLAUDE_CODE_OAUTH_TOKEN" not in env
+        assert "parent-claude-secret" not in env.values()
+
+    def test_local_route_without_token_sends_none(self, monkeypatch, tmp_path):
+        self._creds(monkeypatch)
+        self._configure(monkeypatch, tmp_path)
+        monkeypatch.delenv("REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL")
+        capture, _ = self._run(monkeypatch)
+        env = capture["kwargs"]["env"]
+        assert not any(name in env for name in self.CREDS)
+
+    def test_claude_route_keeps_credentials(self, monkeypatch, tmp_path):
+        self._creds(monkeypatch)
+        self._configure(monkeypatch, tmp_path)
+        capture, _ = self._run(monkeypatch, model="focused")
+        env = capture["kwargs"]["env"]
+        assert env["ANTHROPIC_API_KEY"] == "parent-claude-secret"
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "parent-claude-secret"
+
+    def test_unconfigured_records_no_fallback(self, monkeypatch, tmp_path):
+        _, res = self._run(monkeypatch)
+        assert res.local_fallback_reason == ""
+
+    def test_local_ok_records_no_fallback(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        _, res = self._run(monkeypatch)
+        assert res.local and res.local_fallback_reason == ""
+
+    def test_fallback_probe_failed_reason(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path, healthy=False)
+        monkeypatch.setattr(backend, "_local_probe", (0.0, False, "URLError: refused"))
+        trace = tmp_path / "trace.jsonl"
+        _patch_run(monkeypatch, _FakeProc(json.dumps(_cli_result())), {})
+        res = backend.run_agent("p", schema=None, model="local", allowed_tools=[],
+                                cwd="/tmp", trace_file=trace)
+        assert res.local_fallback_reason == "probe failed: URLError: refused"
+        assert json.loads(trace.read_text().splitlines()[0])["local_fallback_reason"] ==             res.local_fallback_reason
+
+    def test_probe_reason_keeps_exception_text(self, monkeypatch):
+        def boom(url, timeout):
+            raise OSError("401 Unauthorized")
+        monkeypatch.setattr(backend.urllib.request, "urlopen", boom)
+        assert backend._probe_local("http://llm:8080") is False
+        assert backend._local_probe[2] == "OSError: 401 Unauthorized"
+
+    def test_fallback_token_file_unreadable(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL", str(tmp_path / "nope"))
+        _, res = self._run(monkeypatch)
+        assert res.local_fallback_reason == "token file unreadable: FileNotFoundError"
+        assert "sekret" not in res.local_fallback_reason
+
+    def test_fallback_disabled_reason(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        backend.disable_local("agent: connection refused")
+        _, res = self._run(monkeypatch)
+        assert not res.local
+        assert res.local_fallback_reason == "disabled after local failure: agent: connection refused"
+
     def test_probe_is_cached(self, monkeypatch):
         calls = []
 
