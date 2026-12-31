@@ -1306,7 +1306,27 @@ class TestLocalBackend:
         calls, sleeps = self._retry_env(monkeypatch, ["down"])
         assert backend._probe_local("http://llm:8080") is False
         assert backend._local_probe[2] == "OSError: down"
-        assert 1 < len(calls) <= 21 and sum(sleeps) <= 60
+        # Attempts at t=0,3,...,57: the one at 57 sees 57+3 >= 60 and stops, so
+        # 20 attempts, 19 sleeps, and the last sleep ends at 57 (< 60).
+        assert len(calls) == 20 and len(sleeps) == 19
+        assert sum(sleeps) == 57 < 60
+
+    def test_probe_slow_failure_is_cached(self, monkeypatch):
+        calls, sleeps = self._retry_env(monkeypatch, ["down"])
+        clock = backend._probe_clock
+        monkeypatch.setattr(backend.time, "monotonic", clock)
+        assert backend._probe_local("http://llm:8080") is False
+        assert clock() > backend._LOCAL_PROBE_TTL_S  # probe outlived the TTL
+        n = len(calls)
+        assert backend._probe_local("http://llm:8080") is False
+        assert len(calls) == n
+
+    @pytest.mark.parametrize("window,attempts", [
+        ("inf", 1), ("-inf", 1), ("nan", 1), ("1e9", 100)])
+    def test_probe_window_non_finite_and_cap(self, monkeypatch, window, attempts):
+        calls, sleeps = self._retry_env(monkeypatch, ["down"], window=window)
+        assert backend._probe_local("http://llm:8080") is False
+        assert len(calls) == attempts  # cap 300 s: attempts at t=0..297
 
     @pytest.mark.parametrize("window", ["0", "abc", "-5"])
     def test_probe_bad_window_single_attempt(self, monkeypatch, window):
