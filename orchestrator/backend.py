@@ -286,7 +286,14 @@ def resolve_model(review_level: str) -> str:
 _LOCAL_BASE_URL_ENV = "REVIEW_ORCHESTRATOR_BASE_URL_LOCAL"
 _LOCAL_TOKEN_ENV = "REVIEW_ORCHESTRATOR_AUTH_TOKEN_LOCAL"
 _LOCAL_TOKEN_FILE_ENV = "REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL"
-_LOCAL_PROBE_TIMEOUT_S = 3
+_LOCAL_PROBE_TIMEOUT_S = 5
+# The first connection after idle over a proxy can fail or stall for seconds, so
+# retry within a window before giving up. 0 or invalid = one attempt.
+_LOCAL_PROBE_WINDOW_ENV = "REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW"
+_LOCAL_PROBE_WINDOW_S = 60
+_LOCAL_PROBE_PAUSE_S = 3
+_probe_sleep = time.sleep
+_probe_clock = time.monotonic
 _LOCAL_PROBE_TTL_S = 30
 # A dead server must fail an agent fast, not after the CLI's 10 retries.
 _LOCAL_CHILD_ENV = {"CLAUDE_CODE_MAX_RETRIES": "1", "API_TIMEOUT_MS": "120000"}
@@ -312,25 +319,38 @@ def disable_local(reason: str = "") -> None:
     _local_disabled_reason = reason
 
 
+def _probe_window() -> float:
+    try:
+        return max(0.0, float(os.environ.get(_LOCAL_PROBE_WINDOW_ENV, _LOCAL_PROBE_WINDOW_S)))
+    except ValueError:
+        return 0.0
+
+
+def _probe_once(base_url: str) -> tuple[bool, str]:
+    try:
+        with urllib.request.urlopen(
+            base_url.rstrip("/") + "/health", timeout=_LOCAL_PROBE_TIMEOUT_S
+        ) as resp:
+            return resp.status == 200, ("" if resp.status == 200 else f"HTTP {resp.status}")
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        # A listener that is not speaking HTTP raises HTTPException (BadStatusLine).
+        # Class and message tell refused, 401 and DNS apart.
+        return False, f"{type(exc).__name__}: {exc}"[:200]
+
+
 def _probe_local(base_url: str) -> bool:
-    """Unauthenticated GET <base>/health, cached so parallel agents probe once."""
+    """Unauthenticated GET <base>/health, retried within a window, cached once per run."""
     global _local_probe
     with _local_lock:
         now = time.monotonic()
         if _local_probe is None or now - _local_probe[0] > _LOCAL_PROBE_TTL_S:
-            why = ""
-            try:
-                with urllib.request.urlopen(
-                    base_url.rstrip("/") + "/health", timeout=_LOCAL_PROBE_TIMEOUT_S
-                ) as resp:
-                    ok = resp.status == 200
-                    if not ok:
-                        why = f"HTTP {resp.status}"
-            except (OSError, ValueError, http.client.HTTPException) as exc:
-                ok = False
-                # A listener that is not speaking HTTP raises HTTPException (BadStatusLine).
-                # Class and message tell refused, 401 and DNS apart.
-                why = f"{type(exc).__name__}: {exc}"[:200]
+            window = _probe_window()
+            start = _probe_clock()
+            while True:
+                ok, why = _probe_once(base_url)
+                if ok or _probe_clock() - start + _LOCAL_PROBE_PAUSE_S >= window:
+                    break
+                _probe_sleep(_LOCAL_PROBE_PAUSE_S)
             _local_probe = (now, ok, why)
         return _local_probe[1]
 

@@ -1128,6 +1128,7 @@ class TestLocalBackend:
             monkeypatch.delenv(f"REVIEW_ORCHESTRATOR_MODEL_{name}", raising=False)
         monkeypatch.setattr(backend, "_local_probe", None)
         monkeypatch.setattr(backend, "_local_disabled", False)
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW", "0")
 
     def _configure(self, monkeypatch, tmp_path, healthy=True):
         key = tmp_path / "key"
@@ -1261,6 +1262,57 @@ class TestLocalBackend:
                             lambda url, timeout: calls.append(url) or _Resp())
         assert backend._probe_local("http://llm:8080/") and backend._probe_local("http://llm:8080/")
         assert calls == ["http://llm:8080/health"]
+
+    def _retry_env(self, monkeypatch, outcomes, window="60"):
+        """Fake urlopen yielding outcomes in order; fake clock advances only on sleep."""
+        t = [0.0]
+        sleeps = []
+        calls = []
+
+        class _Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(url, timeout):
+            calls.append(timeout)
+            o = outcomes[min(len(calls) - 1, len(outcomes) - 1)]
+            if o:
+                raise OSError(o)
+            return _Resp()
+
+        def sleep(n):
+            sleeps.append(n)
+            t[0] += n
+
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW", window)
+        monkeypatch.setattr(backend.urllib.request, "urlopen", fake)
+        monkeypatch.setattr(backend, "_probe_sleep", sleep)
+        monkeypatch.setattr(backend, "_probe_clock", lambda: t[0])
+        return calls, sleeps
+
+    def test_probe_first_try_no_sleep(self, monkeypatch):
+        calls, sleeps = self._retry_env(monkeypatch, [None])
+        assert backend._probe_local("http://llm:8080") is True
+        assert len(calls) == 1 and sleeps == []
+
+    def test_probe_retries_then_succeeds(self, monkeypatch):
+        calls, sleeps = self._retry_env(monkeypatch, ["timed out", "timed out", None])
+        assert backend._probe_local("http://llm:8080") is True
+        assert len(calls) == 3 and len(sleeps) == 2
+        assert set(calls) == {backend._LOCAL_PROBE_TIMEOUT_S}
+
+    def test_probe_always_fails_bounded(self, monkeypatch):
+        calls, sleeps = self._retry_env(monkeypatch, ["down"])
+        assert backend._probe_local("http://llm:8080") is False
+        assert backend._local_probe[2] == "OSError: down"
+        assert 1 < len(calls) <= 21 and sum(sleeps) <= 60
+
+    @pytest.mark.parametrize("window", ["0", "abc", "-5"])
+    def test_probe_bad_window_single_attempt(self, monkeypatch, window):
+        calls, sleeps = self._retry_env(monkeypatch, ["down"], window=window)
+        assert backend._probe_local("http://llm:8080") is False
+        assert len(calls) == 1 and sleeps == []
 
     def test_probe_error_is_false(self, monkeypatch):
         def boom(url, timeout):
