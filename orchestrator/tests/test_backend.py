@@ -1311,6 +1311,16 @@ class TestLocalBackend:
         assert len(calls) == 20 and len(sleeps) == 19
         assert sum(sleeps) == 57 < 60
 
+    def test_probe_failure_is_sticky_for_the_run(self, monkeypatch):
+        calls, sleeps = self._retry_env(monkeypatch, ["down"])
+        clock = backend._probe_clock
+        monkeypatch.setattr(backend.time, "monotonic", clock)
+        assert backend._probe_local("http://llm:8080") is False
+        n = len(calls)
+        backend._probe_sleep(10 * backend._LOCAL_PROBE_TTL_S)  # fake clock jumps far past the TTL
+        assert backend._probe_local("http://llm:8080") is False
+        assert len(calls) == n  # no second retry window, however much time passed
+
     def test_probe_slow_failure_is_cached(self, monkeypatch):
         calls, sleeps = self._retry_env(monkeypatch, ["down"])
         clock = backend._probe_clock
