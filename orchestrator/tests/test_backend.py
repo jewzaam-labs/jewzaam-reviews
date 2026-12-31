@@ -1197,10 +1197,24 @@ class TestLocalBackend:
         monkeypatch.setattr(backend.urllib.request, "urlopen", boom)
         assert backend._probe_local("http://llm:8080") is False
 
-    @pytest.mark.parametrize("status,transport", [(None, True), (503, True), (400, False)])
-    def test_transport_classification(self, monkeypatch, tmp_path, status, transport):
+    # Shapes recorded from the real CLI against a closed port (ECONNREFUSED),
+    # an unresolvable host (ENOTFOUND), a hung server (timeout) and local
+    # servers answering 500, 503, 529 and 401: terminal_reason "api_error".
+    @pytest.mark.parametrize(
+        "status,reason,transport",
+        [
+            (None, "api_error", True),
+            (500, "api_error", True),
+            (503, "api_error", True),
+            (529, "api_error", True),
+            (401, "api_error", False),
+            (400, "api_error", False),
+            (None, "max_turns", False),
+        ],
+    )
+    def test_transport_classification(self, monkeypatch, tmp_path, status, reason, transport):
         self._configure(monkeypatch, tmp_path)
-        bad = _cli_result(is_error=True, api_error_status=status)
+        bad = _cli_result(is_error=True, api_error_status=status, terminal_reason=reason)
         _, res = self._run(monkeypatch, _FakeProc(json.dumps(bad), returncode=1))
         assert res.local and res.transport_error is transport
 
