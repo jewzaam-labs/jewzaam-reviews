@@ -891,10 +891,14 @@ def run_agent(
                 "config" if result.get("api_error_status") == 404 else "agent"
             )
             status = result.get("api_error_status")
-            # No HTTP status = no connection; 5xx = server fault. A 4xx is
-            # the request, and stays on whichever backend ran it.
-            agent_result.transport_error = status is None or (
-                isinstance(status, int) and status >= 500
+            # Verified against the CLI (closed port, unresolvable host, hung
+            # server, local 500/503/529/401): a connection failure or timeout
+            # is is_error with terminal_reason "api_error" and a null
+            # api_error_status; a server fault carries its 5xx; a 401 carries
+            # 401. A null status under any other terminal_reason is not a
+            # transport fault, so terminal_reason must match as well.
+            agent_result.transport_error = result.get("terminal_reason") == "api_error" and (
+                status is None or (isinstance(status, int) and status >= 500)
             )
         return _finish(agent_result, raw_result=result)
 
