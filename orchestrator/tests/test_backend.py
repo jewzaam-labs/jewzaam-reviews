@@ -1268,6 +1268,14 @@ class TestLocalBackend:
         monkeypatch.setattr(backend.urllib.request, "urlopen", boom)
         assert backend._probe_local("http://llm:8080") is False
 
+    def test_probe_non_http_banner_is_false(self, monkeypatch):
+        """A listener that is not speaking HTTP (wrong port) must route to Claude, not abort."""
+        def banner(url, timeout):
+            raise backend.http.client.BadStatusLine("SSH-2.0-OpenSSH_9.6")
+        monkeypatch.setattr(backend.urllib.request, "urlopen", banner)
+        assert backend._probe_local("http://llm:22") is False
+        assert "BadStatusLine" in backend._local_probe[2]
+
     # Shapes recorded from the real CLI against a closed port (ECONNREFUSED),
     # an unresolvable host (ENOTFOUND), a hung server (timeout) and local
     # servers answering 500, 503, 529 and 401: terminal_reason "api_error".

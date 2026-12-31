@@ -13,6 +13,7 @@ structured AgentResult to the pipeline. Claude results report measured
 normalized comparison.
 """
 
+import http.client
 import json
 import os
 import queue
@@ -325,8 +326,9 @@ def _probe_local(base_url: str) -> bool:
                     ok = resp.status == 200
                     if not ok:
                         why = f"HTTP {resp.status}"
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, http.client.HTTPException) as exc:
                 ok = False
+                # A listener that is not speaking HTTP raises HTTPException (BadStatusLine).
                 # Class and message tell refused, 401 and DNS apart.
                 why = f"{type(exc).__name__}: {exc}"[:200]
             _local_probe = (now, ok, why)
