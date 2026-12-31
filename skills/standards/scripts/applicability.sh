@@ -303,7 +303,7 @@ path=${path#/}
 owner=${path%%/*}
 
 case "$owner" in
-  jewzaam|nmalik|thelenorith) ;;
+  jewzaam|nmalik|thelenorith|jewzaam-labs) ;;
   *) echo "NOT_APPLICABLE: origin owner '$owner' is not a user-owned repo"; exit 0 ;;
 esac
 

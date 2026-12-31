@@ -247,6 +247,20 @@ class TestApplicable:
         assert result.returncode == 0
         assert "SUBDOMAIN: Common" in result.stdout
 
+    def test_github_jewzaam_labs_owner(self, tmp_path):
+        repo = _init_repo(tmp_path, owner="jewzaam-labs")
+        home = _init_standards(tmp_path, dedent("""\
+            ## Common
+
+            - [naming](common/naming.md) — naming conventions
+            """))
+        standards_dir = home / "source" / "standards"
+        (standards_dir / "common").mkdir()
+        (standards_dir / "common" / "naming.md").write_text("# Naming\n")
+        result = _run(cwd=str(repo), home=str(home))
+        assert result.returncode == 0
+        assert "SUBDOMAIN: Common" in result.stdout
+
     def test_other_owner_refused(self, tmp_path):
         repo = _init_repo(tmp_path, owner="someone-else")
         home = _init_standards(tmp_path, dedent("""\
