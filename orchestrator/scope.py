@@ -328,7 +328,7 @@ def _external_standards(project_root: str) -> str:
     except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
         return ""
     owner = _remote_owner(url)
-    if gh_user.stdout.strip() != owner:
+    if gh_user.stdout.strip() != owner and owner != "jewzaam-labs":
         return ""
     try:
         text = claude_md.read_text(encoding="utf-8")
