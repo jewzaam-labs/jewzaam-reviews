@@ -1115,3 +1115,96 @@ class TestCodexLiveLog:
         assert log.read_text().count("\n") >= 1, "log holds the event stream"
         assert res.output == {"ok": True}, "and is still parsed for the result"
         assert res.session_id == "t-9"
+
+
+class TestLocalBackend:
+    """Optional local backend: env overlay, probe, and transport-only fallback."""
+
+    @pytest.fixture(autouse=True)
+    def _reset(self, monkeypatch):
+        for name in ("BASE_URL", "AUTH_TOKEN", "AUTH_TOKEN_FILE"):
+            monkeypatch.delenv(f"REVIEW_ORCHESTRATOR_{name}_LOCAL", raising=False)
+        for name in ("LOCAL", "FOCUSED"):
+            monkeypatch.delenv(f"REVIEW_ORCHESTRATOR_MODEL_{name}", raising=False)
+        monkeypatch.setattr(backend, "_local_probe", None)
+        monkeypatch.setattr(backend, "_local_disabled", False)
+
+    def _configure(self, monkeypatch, tmp_path, healthy=True):
+        key = tmp_path / "key"
+        key.write_text("sekret\n", encoding="utf-8")
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_BASE_URL_LOCAL", "http://llm:8080")
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_MODEL_LOCAL", "gptoss")
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL", str(key))
+        probes = []
+        monkeypatch.setattr(backend, "_probe_local", lambda url: probes.append(url) or healthy)
+        return probes
+
+    def _run(self, monkeypatch, response=None, model="local"):
+        capture = {}
+        _patch_run(monkeypatch, response or _FakeProc(json.dumps(_cli_result())), capture)
+        res = backend.run_agent("p", schema=None, model=model, allowed_tools=[], cwd="/tmp")
+        return capture, res
+
+    def test_unset_is_unchanged(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_MODEL_FOCUSED", "small")
+        capture, res = self._run(monkeypatch)
+        assert capture["argv"][capture["argv"].index("--model") + 1] == "small"
+        assert "ANTHROPIC_BASE_URL" not in capture["kwargs"]["env"] or \
+            "ANTHROPIC_BASE_URL" in os.environ
+        assert not res.local
+
+    def test_overlay_and_model(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        capture, res = self._run(monkeypatch)
+        env = capture["kwargs"]["env"]
+        assert env["ANTHROPIC_BASE_URL"] == "http://llm:8080"
+        assert env["ANTHROPIC_AUTH_TOKEN"] == "sekret"
+        assert env["CLAUDE_CODE_MAX_RETRIES"] == "1"
+        assert "sekret" not in capture["argv"]
+        assert capture["argv"][capture["argv"].index("--model") + 1] == "gptoss"
+        assert res.local and res.model_used == "gptoss"
+
+    def test_other_levels_never_route_local(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        capture, res = self._run(monkeypatch, model="focused")
+        assert "ANTHROPIC_AUTH_TOKEN" not in capture["kwargs"]["env"] or \
+            capture["kwargs"]["env"]["ANTHROPIC_AUTH_TOKEN"] != "sekret"
+        assert not res.local
+
+    def test_failed_probe_uses_claude(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path, healthy=False)
+        monkeypatch.setenv("REVIEW_ORCHESTRATOR_MODEL_FOCUSED", "small")
+        capture, res = self._run(monkeypatch)
+        assert capture["argv"][capture["argv"].index("--model") + 1] == "small"
+        assert not res.local
+
+    def test_probe_is_cached(self, monkeypatch):
+        calls = []
+
+        class _Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        monkeypatch.setattr(backend.urllib.request, "urlopen",
+                            lambda url, timeout: calls.append(url) or _Resp())
+        assert backend._probe_local("http://llm:8080/") and backend._probe_local("http://llm:8080/")
+        assert calls == ["http://llm:8080/health"]
+
+    def test_probe_error_is_false(self, monkeypatch):
+        def boom(url, timeout):
+            raise OSError("down")
+        monkeypatch.setattr(backend.urllib.request, "urlopen", boom)
+        assert backend._probe_local("http://llm:8080") is False
+
+    @pytest.mark.parametrize("status,transport", [(None, True), (503, True), (400, False)])
+    def test_transport_classification(self, monkeypatch, tmp_path, status, transport):
+        self._configure(monkeypatch, tmp_path)
+        bad = _cli_result(is_error=True, api_error_status=status)
+        _, res = self._run(monkeypatch, _FakeProc(json.dumps(bad), returncode=1))
+        assert res.local and res.transport_error is transport
+
+    def test_timeout_is_transport(self, monkeypatch, tmp_path):
+        self._configure(monkeypatch, tmp_path)
+        _, res = self._run(monkeypatch, _FakeProc(subprocess.TimeoutExpired("claude", 1)))
+        assert res.local and res.transport_error and res.error_category == "timeout"

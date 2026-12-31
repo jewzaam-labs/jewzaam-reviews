@@ -328,6 +328,8 @@ def _run_with_retry(state, stage, label, model, fn, schema=None, retries=2, harv
         )
         if failure_reason is None:
             return attempt
+        if attempt.local and attempt.transport_error:
+            backend.disable_local()  # the next attempt, and the run, use Claude
         attempt.error = failure_reason
         attempt.output = None
         last_attempt = attempt
@@ -639,7 +641,7 @@ def _run_selector(state) -> dict | None:
         lambda: backend.run_agent(
             prompt,
             schema=schema,
-            model="focused",
+            model="local",
             allowed_tools=list(SELECTOR_TOOLS.allowed),
             tools=SELECTOR_TOOLS.tools,
             cwd=state.options.project_root,
@@ -1418,7 +1420,7 @@ def _dedup_unvalidated(state, stage_dir: Path | None = None) -> None:
         lambda: backend.run_agent(
             prompt,
             schema=schema,
-            model="focused",
+            model="local",
             allowed_tools=list(LENS_TOOLS.allowed),
             tools=LENS_TOOLS.tools,
             cwd=state.options.project_root,
