@@ -106,17 +106,29 @@ user maps levels to models through the environment:
 | --- | --- |
 | `deep` | Implementation, architecture, tests, maintainability, security, backwards compatibility, and validation |
 | `focused` | Lens selection, documentation, and observability |
+| `local` | Lens selection and deduplication only, and only when the local backend below is configured; otherwise these run at `focused` |
 
 | Variable | Effect when set | When unset |
 | --- | --- | --- |
 | `REVIEW_ORCHESTRATOR_HARNESS` | `claude` or `codex`; any other value stops the CLI with exit 2 | Codex when running under Codex, otherwise Claude |
 | `REVIEW_ORCHESTRATOR_MODEL_DEEP` | Model id sent verbatim as `--model` to `deep` agents | No `--model`; the harness's own configuration decides |
 | `REVIEW_ORCHESTRATOR_MODEL_FOCUSED` | Same, for `focused` agents | Same |
+| `REVIEW_ORCHESTRATOR_BASE_URL_LOCAL` | Base URL of an Anthropic-compatible local server (llama.cpp `llama-server`); enables the `local` level. Sent to the child as `ANTHROPIC_BASE_URL` with low `CLAUDE_CODE_MAX_RETRIES` and `API_TIMEOUT_MS` | Local backend off |
+| `REVIEW_ORCHESTRATOR_MODEL_LOCAL` | Model id for the `local` level; required with the base URL | Local backend off |
+| `REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL` | Path of a file holding the bearer key, sent as `ANTHROPIC_AUTH_TOKEN`; preferred over the next | No token file |
+| `REVIEW_ORCHESTRATOR_AUTH_TOKEN_LOCAL` | The bearer key itself | No token |
 | `REVIEW_ORCHESTRATOR_BUDGET_USD_DEEP` | Per-agent spend cap in USD for `deep` agents | `6.0` |
 | `REVIEW_ORCHESTRATOR_BUDGET_USD_FOCUSED` | Same, for `focused` agents | `3.0` |
 
 Set both model variables to the same id to run every agent on one model. The
 cost table names the model that ran, or `<harness>:default` when none was set.
+
+Local backend: `GET <base>/health` (3 s timeout, cached 30 s) must return 200
+or the step runs on Claude. A local attempt that fails on transport (no
+connection, HTTP 5xx, timeout) moves the retry and the rest of the run to
+Claude. A schema or protocol failure does not: it is retried locally and
+reported, so local model quality problems stay visible. The cost table's model
+column shows which backend ran each attempt.
 
 The default caps were measured on Claude `sonnet`/`haiku`; raise them for a
 pricier model. Only Claude enforces them (`--max-budget-usd`); Codex has no

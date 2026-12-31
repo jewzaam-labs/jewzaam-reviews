@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import tempfile
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,6 +62,11 @@ class AgentResult:
     # The ledger records this, not the review level, so a cost table never
     # names a model that did not run.
     model_used: str = ""
+    # Ran on the optional local backend; `transport_error` marks a failure of
+    # the endpoint itself (no connection, 5xx, timeout), the only kind that
+    # may move a retry to Claude.
+    local: bool = False
+    transport_error: bool = False
 
 
 def normalize_token_usage(usage: dict) -> float:
@@ -268,6 +274,69 @@ _MODEL_ENV_PREFIX = "REVIEW_ORCHESTRATOR_MODEL_"
 def resolve_model(review_level: str) -> str:
     """Model for a review level from `REVIEW_ORCHESTRATOR_MODEL_<LEVEL>`, or ""."""
     return os.environ.get(_MODEL_ENV_PREFIX + review_level.upper(), "")
+
+
+# Optional local backend (llama.cpp llama-server, Anthropic-native
+# /v1/messages) for the cheap steps that pass model="local". Everything is
+# env-driven; with the base URL unset nothing here changes any call.
+_LOCAL_BASE_URL_ENV = "REVIEW_ORCHESTRATOR_BASE_URL_LOCAL"
+_LOCAL_TOKEN_ENV = "REVIEW_ORCHESTRATOR_AUTH_TOKEN_LOCAL"
+_LOCAL_TOKEN_FILE_ENV = "REVIEW_ORCHESTRATOR_AUTH_TOKEN_FILE_LOCAL"
+_LOCAL_PROBE_TIMEOUT_S = 3
+_LOCAL_PROBE_TTL_S = 30
+# A dead server must fail an agent fast, not after the CLI's 10 retries.
+_LOCAL_CHILD_ENV = {"CLAUDE_CODE_MAX_RETRIES": "1", "API_TIMEOUT_MS": "120000"}
+_local_lock = threading.Lock()
+_local_probe: tuple[float, bool] | None = None
+_local_disabled = False
+
+
+def disable_local() -> None:
+    """Route the rest of the run to Claude, after a local transport failure."""
+    global _local_disabled
+    _local_disabled = True
+
+
+def _probe_local(base_url: str) -> bool:
+    """Unauthenticated GET <base>/health, cached so parallel agents probe once."""
+    global _local_probe
+    with _local_lock:
+        now = time.monotonic()
+        if _local_probe is None or now - _local_probe[0] > _LOCAL_PROBE_TTL_S:
+            try:
+                with urllib.request.urlopen(
+                    base_url.rstrip("/") + "/health", timeout=_LOCAL_PROBE_TIMEOUT_S
+                ) as resp:
+                    ok = resp.status == 200
+            except (OSError, ValueError):
+                ok = False
+            _local_probe = (now, ok)
+        return _local_probe[1]
+
+
+def _local_overlay() -> dict | None:
+    """Child env overlay for the local backend, or None to use Claude.
+
+    None when unconfigured, disabled after a failure, the probe fails, or the
+    token file cannot be read. The token is read from a file when
+    `..._TOKEN_FILE_LOCAL` is set, so no key sits on a command line or in a log.
+    """
+    base_url = os.environ.get(_LOCAL_BASE_URL_ENV, "")
+    if not base_url or not resolve_model("local") or _local_disabled:
+        return None
+    token = os.environ.get(_LOCAL_TOKEN_ENV, "")
+    token_file = os.environ.get(_LOCAL_TOKEN_FILE_ENV)
+    if token_file:
+        try:
+            token = Path(token_file).read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+    if not _probe_local(base_url):
+        return None
+    overlay = {"ANTHROPIC_BASE_URL": base_url, **_LOCAL_CHILD_ENV}
+    if token:
+        overlay["ANTHROPIC_AUTH_TOKEN"] = token
+    return overlay
 
 
 def _codex_env() -> tuple[dict, Path]:
@@ -561,8 +630,14 @@ def run_agent(
     after an agent returns — is readable while the agent is still running.
     """
     started = time.monotonic()
+    # "local" is a level only for the optional local backend; without it the
+    # step runs at the "focused" level exactly as before.
+    local_env = _local_overlay() if model == "local" and harness == "claude" else None
+    if model == "local" and local_env is None:
+        model = "focused"
 
     def _finish(agent_result: AgentResult, raw_result=None) -> AgentResult:
+        agent_result.local = local_env is not None
         _write_trace(
             trace_file,
             {
@@ -619,6 +694,8 @@ def run_agent(
         if allowed_tools:
             argv += ["--allowedTools", ",".join(allowed_tools)]
         child_env = _scrubbed_env()
+        if local_env:
+            child_env.update(local_env)
     else:
         # The outer OpenShell sandbox is the security boundary. Its seccomp
         # policy blocks the nested user namespace that Codex read-only mode
@@ -738,6 +815,7 @@ def run_agent(
                 error=f"timeout after {timeout_s}s",
                 error_category="timeout",
                 session_id=resume_session_id or session_id or "",
+                transport_error=True,
             )
         )
 
@@ -811,6 +889,12 @@ def run_agent(
             # "success", api_error_status 404, api_error_type not_found_error.
             agent_result.error_category = (
                 "config" if result.get("api_error_status") == 404 else "agent"
+            )
+            status = result.get("api_error_status")
+            # No HTTP status = no connection; 5xx = server fault. A 4xx is
+            # the request, and stays on whichever backend ran it.
+            agent_result.transport_error = status is None or (
+                isinstance(status, int) and status >= 500
             )
         return _finish(agent_result, raw_result=result)
 

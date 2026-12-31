@@ -269,6 +269,37 @@ class TestRetry:
         assert len(state.costs) == 2
 
 
+    def test_local_transport_failure_disables_local(self, git_repo, monkeypatch):
+        monkeypatch.setattr(backend, "_local_disabled", False)
+        state = pipeline.RunState(options=_options(git_repo), scope=None)
+        results = [
+            backend.AgentResult(error="refused", local=True, transport_error=True),
+            backend.AgentResult(output={"ok": True}),
+        ]
+        final = pipeline._run_with_retry(
+            state, "select", "x", "focused", lambda: results.pop(0)
+        )
+        assert final.error is None
+        assert backend._local_disabled is True
+
+    def test_local_schema_failure_stays_local(self, git_repo, monkeypatch):
+        monkeypatch.setattr(backend, "_local_disabled", False)
+        state = pipeline.RunState(options=_options(git_repo), scope=None)
+        schema = {"type": "object", "required": ["needed"]}
+        results = [
+            backend.AgentResult(output={"wrong": 1}, local=True),
+            backend.AgentResult(
+                error="missing structured_output", error_category="protocol", local=True
+            ),
+            backend.AgentResult(output={"needed": 1}, local=True),
+        ]
+        final = pipeline._run_with_retry(
+            state, "select", "x", "focused", lambda: results.pop(0), schema=schema
+        )
+        assert final.error is None
+        assert backend._local_disabled is False
+
+
 class TestStageCli:
     def test_nonzero_exit_raises_pipeline_error(self, tmp_path):
         state_cwd = str(tmp_path)
