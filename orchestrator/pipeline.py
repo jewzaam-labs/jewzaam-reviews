@@ -725,8 +725,10 @@ def _dispatch_review_agents(state, selected, dimensions, unit_plan=None) -> None
         label = f"{lens.slug}/{dimension['slug']}"
         log_stem = label.replace("/", "-")
         # Chosen up front, not read back, so a SIGKILLed attempt is still
-        # identifiable and a budget-stopped one is still reopenable.
-        lens_session_id = str(uuid.uuid4())
+        # identifiable and a budget-stopped one is still reopenable. One per
+        # attempt: the session is persisted, so a retry that reused the id
+        # would fail with "Session ID ... is already in use" and hide the
+        # first attempt's real error.
         return _run_with_retry(
             state,
             "review",
@@ -741,7 +743,7 @@ def _dispatch_review_agents(state, selected, dimensions, unit_plan=None) -> None
                 cwd=state.options.project_root,
                 timeout_s=state.options.timeout_s,
                 max_budget_usd=budget_for(lens.review_level),
-                session_id=lens_session_id,
+                session_id=str(uuid.uuid4()),
                 persist_session=True,
                 debug_file=state.log_dir / f"{log_stem}.log",
                 trace_file=state.tmp_dir / TRACE_FILENAME,
