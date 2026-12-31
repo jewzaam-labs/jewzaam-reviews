@@ -1146,6 +1146,27 @@ class TestAgentLogsExist:
             assert call["persist_session"] is True, "required for harvest"
             assert str(call["debug_file"]).endswith(".log")
 
+    def test_lens_retry_uses_a_fresh_session_id(self, git_repo, monkeypatch):
+        # The lens session is persisted, so a retry that reuses the id fails
+        # with "Session ID ... is already in use" and hides the real error.
+        calls = []
+        inner = _fake_run_agent_factory(calls)
+        failed = []
+
+        def flaky(prompt, **kwargs):
+            if "axis within the dimension" in prompt and not failed:
+                failed.append(kwargs["session_id"])
+                calls.append({"prompt": prompt, **kwargs})
+                return backend.AgentResult(error="first attempt failed", cost_usd=0.01)
+            return inner(prompt, **kwargs)
+
+        monkeypatch.setattr(backend, "run_agent", flaky)
+        assert pipeline.run_review(_options(git_repo)) == 0
+        lens_calls = [c for c in calls if "axis within the dimension" in c["prompt"]]
+        retried = [c["session_id"] for c in lens_calls if c["prompt"] == lens_calls[0]["prompt"]]
+        assert len(retried) >= 2
+        assert len(set(retried)) == len(retried)
+
     def test_log_dir_is_created_by_bootstrap(self, git_repo, monkeypatch):
         monkeypatch.setattr(backend, "run_agent", _fake_run_agent_factory([]))
         assert pipeline.run_review(_options(git_repo)) == 0
