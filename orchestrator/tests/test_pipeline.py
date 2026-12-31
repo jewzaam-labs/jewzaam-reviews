@@ -226,6 +226,43 @@ class TestCategoricalEndToEnd:
         assert not (git_repo / ".tmp-review").exists()
 
 
+class TestLocalFallbackRecord:
+    def test_recorded_once_per_stage(self, git_repo):
+        state = pipeline.RunState(options=_options(git_repo), scope=None)
+        for _ in range(2):
+            res = backend.AgentResult(output={"ok": True})
+            res.local_fallback_reason = "probe failed: URLError: refused"
+            pipeline._run_with_retry(state, "select", "x", "focused", lambda: res)
+        assert state.steps == [{
+            "step": "select-local",
+            "status": "degraded",
+            "detail": "local backend configured but Claude ran: probe failed: URLError: refused",
+        }]
+        assert [i["kind"] for i in state.issues] == ["tool_unavailable"]
+        assert state.issues[0]["source_component"] == "select"
+
+    def test_transport_failure_then_claude_records_reason(self, git_repo, monkeypatch):
+        monkeypatch.setattr(backend, "_local_disabled", False)
+        monkeypatch.setattr(backend, "_local_disabled_reason", "")
+        state = pipeline.RunState(options=_options(git_repo), scope=None)
+        first = backend.AgentResult(error="refused", error_category="agent")
+        first.local, first.transport_error = True, True
+        second = backend.AgentResult(output={"ok": True})
+        second.local_fallback_reason = "disabled after local failure: agent: refused"
+        results = [first, second]
+        pipeline._run_with_retry(state, "dedup", "x", "focused", lambda: results.pop(0))
+        assert "refused" in state.steps[0]["detail"]
+        assert backend._local_disabled_reason.startswith("agent: ")
+        monkeypatch.setattr(backend, "_local_disabled", False)
+
+    def test_no_record_when_unconfigured(self, git_repo):
+        state = pipeline.RunState(options=_options(git_repo), scope=None)
+        pipeline._run_with_retry(
+            state, "select", "x", "focused", lambda: backend.AgentResult(output={"ok": True})
+        )
+        assert state.steps == [] and state.issues == []
+
+
 class TestRetry:
     def test_retry_then_success_accumulates_cost(self, git_repo, monkeypatch):
         state = pipeline.RunState(

@@ -209,6 +209,8 @@ class RunState:
     # Labels of agents whose budget-stopped session was harvested: their output
     # is partial, so the stage must not report a clean success.
     harvested: list[str] = field(default_factory=list)
+    # Stages already reported as having fallen back from the local backend.
+    local_fallbacks: set[str] = field(default_factory=set)
 
     def record_step(self, name: str, status: str, detail: str = "") -> None:
         """Append one step outcome. `status` is ok|degraded|skipped|failed."""
@@ -326,10 +328,27 @@ def _run_with_retry(state, stage, label, model, fn, schema=None, retries=2, harv
                 denials=list(attempt.permission_denials),
             )
         )
+        if attempt.local_fallback_reason and stage not in state.local_fallbacks:
+            state.local_fallbacks.add(stage)
+            state.record_step(
+                f"{stage}-local",
+                "degraded",
+                f"local backend configured but Claude ran: {attempt.local_fallback_reason}",
+            )
+            state.issues.append(
+                {
+                    "severity": "warning",
+                    "kind": "tool_unavailable",
+                    "message": f"{stage}: local backend not used, ran on Claude: "
+                    f"{attempt.local_fallback_reason}",
+                    "source_component": stage,
+                }
+            )
         if failure_reason is None:
             return attempt
         if attempt.local and attempt.transport_error:
-            backend.disable_local()  # the next attempt, and the run, use Claude
+            # the next attempt, and the run, use Claude
+            backend.disable_local(f"{category}: {failure_reason}"[:200])
         attempt.error = failure_reason
         attempt.output = None
         last_attempt = attempt
