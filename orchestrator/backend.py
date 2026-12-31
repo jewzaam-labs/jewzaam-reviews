@@ -15,6 +15,7 @@ normalized comparison.
 
 import http.client
 import json
+import math
 import os
 import queue
 import re
@@ -291,6 +292,7 @@ _LOCAL_PROBE_TIMEOUT_S = 5
 # retry within a window before giving up. 0 or invalid = one attempt.
 _LOCAL_PROBE_WINDOW_ENV = "REVIEW_ORCHESTRATOR_LOCAL_PROBE_WINDOW"
 _LOCAL_PROBE_WINDOW_S = 60
+_LOCAL_PROBE_WINDOW_MAX_S = 300
 _LOCAL_PROBE_PAUSE_S = 3
 _probe_sleep = time.sleep
 _probe_clock = time.monotonic
@@ -321,9 +323,11 @@ def disable_local(reason: str = "") -> None:
 
 def _probe_window() -> float:
     try:
-        return max(0.0, float(os.environ.get(_LOCAL_PROBE_WINDOW_ENV, _LOCAL_PROBE_WINDOW_S)))
+        w = float(os.environ.get(_LOCAL_PROBE_WINDOW_ENV, _LOCAL_PROBE_WINDOW_S))
     except ValueError:
         return 0.0
+    # inf/nan would spin forever holding the lock: single attempt; cap the rest.
+    return min(max(0.0, w), _LOCAL_PROBE_WINDOW_MAX_S) if math.isfinite(w) else 0.0
 
 
 def _probe_once(base_url: str) -> tuple[bool, str]:
@@ -342,8 +346,7 @@ def _probe_local(base_url: str) -> bool:
     """Unauthenticated GET <base>/health, retried within a window, cached once per run."""
     global _local_probe
     with _local_lock:
-        now = time.monotonic()
-        if _local_probe is None or now - _local_probe[0] > _LOCAL_PROBE_TTL_S:
+        if _local_probe is None or time.monotonic() - _local_probe[0] > _LOCAL_PROBE_TTL_S:
             window = _probe_window()
             start = _probe_clock()
             while True:
@@ -351,7 +354,8 @@ def _probe_local(base_url: str) -> bool:
                 if ok or _probe_clock() - start + _LOCAL_PROBE_PAUSE_S >= window:
                     break
                 _probe_sleep(_LOCAL_PROBE_PAUSE_S)
-            _local_probe = (now, ok, why)
+            # Stamp after the loop so a slow probe is not born expired.
+            _local_probe = (time.monotonic(), ok, why)
         return _local_probe[1]
 
 
