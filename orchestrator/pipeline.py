@@ -548,6 +548,8 @@ def _bootstrap(state) -> None:
         cwd=state.options.project_root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         raise PipelineError(f"bootstrap-tmp.sh failed: {proc.stderr.strip()}")
