@@ -165,7 +165,7 @@ def run_tag(run_id, ids=()):
 
 def gh(args, input_text=None):
     r = subprocess.run(["gh", *args], input=input_text, capture_output=True, text=True,
-                       encoding="utf-8", timeout=120)
+                       encoding="utf-8", errors="replace", timeout=120)
     if r.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
     return r.stdout

@@ -66,6 +66,8 @@ def _git(project_root: str, *args: str) -> str:
         cwd=project_root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         raise subprocess.CalledProcessError(
@@ -170,6 +172,8 @@ def _base_from_gh(project_root: str, pr_number: int) -> str:
             cwd=project_root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -320,6 +324,8 @@ def _external_standards(project_root: str) -> str:
             ["gh", "api", "user", "--jq", ".login"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
         if gh_user.returncode != 0:

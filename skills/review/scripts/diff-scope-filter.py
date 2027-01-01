@@ -48,7 +48,7 @@ def get_changed_paths(base_ref: str) -> set[str]:
     """
     result = subprocess.run(
         ["git", "diff", f"{base_ref}...HEAD", "--name-status"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
 
     paths: set[str] = set()
@@ -65,7 +65,7 @@ def get_changed_lines(base_ref: str) -> dict[str, set[int]]:
     """Post-image line numbers per file. Advisory only — see module docstring."""
     result = subprocess.run(
         ["git", "diff", f"{base_ref}...HEAD", "-U0"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
 
     changed: dict[str, set[int]] = {}
